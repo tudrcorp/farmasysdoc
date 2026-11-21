@@ -9,8 +9,10 @@ use App\Models\AccountsReceivable;
 use App\Support\Filament\BranchAuthScope;
 use App\Support\Finance\AccountsReceivableStatus;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\DatePicker;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -90,6 +92,24 @@ class AccountsReceivablesTable
                     ->formatStateUsing(fn ($state): string => self::formatBs((float) $state)),
             ])
             ->defaultSort('issued_at', 'desc')
+            ->filters([
+                Filter::make('issued_at')
+                    ->label('Fecha de emisión')
+                    ->schema([
+                        DatePicker::make('from')
+                            ->label('Desde')
+                            ->native(false)
+                            ->displayFormat('d/m/Y'),
+                        DatePicker::make('until')
+                            ->label('Hasta')
+                            ->native(false)
+                            ->displayFormat('d/m/Y'),
+                    ])
+                    ->columns(2)
+                    ->query(fn (Builder $query, array $data): Builder => $query
+                        ->when(filled($data['from'] ?? null), fn (Builder $query): Builder => $query->whereDate('issued_at', '>=', (string) $data['from']))
+                        ->when(filled($data['until'] ?? null), fn (Builder $query): Builder => $query->whereDate('issued_at', '<=', (string) $data['until']))),
+            ])
             ->recordActions([
                 DownloadAccountsReceivableInvoiceAction::make(),
                 ViewAction::make()

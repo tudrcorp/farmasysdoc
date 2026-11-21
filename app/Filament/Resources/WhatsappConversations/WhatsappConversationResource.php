@@ -15,7 +15,6 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
-use UnitEnum;
 
 /**
  * Bandeja de pedidos por WhatsApp. Las conversaciones llegan sin sucursal (la elige el analista al
@@ -35,9 +34,14 @@ class WhatsappConversationResource extends Resource
 
     protected static ?int $navigationSort = 5;
 
-    protected static string|UnitEnum|null $navigationGroup = 'operations';
-
     protected static string|BackedEnum|null $navigationIcon = Heroicon::ChatBubbleLeftRight;
+
+    public static function getNavigationGroup(): ?string
+    {
+        $user = auth()->user();
+
+        return $user instanceof User ? $user->navigationOperationsGroupLabel() : 'Farmadoc®';
+    }
 
     public static function canAccess(): bool
     {

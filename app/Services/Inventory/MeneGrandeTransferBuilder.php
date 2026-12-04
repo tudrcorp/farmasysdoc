@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Arma el traslado Las Delicias → MENE GRANDE de un pedido de IntegraCorp, directo desde su orden
+ * Arma el traslado Las Delicias → sucursal del pedido (la que eligió IntegraCorp) de un Pedido de Medicamentos, directo desde su orden
  * de servicio. Solo viaja lo disponible: cada línea dice si va completa, parcial, sin existencia o si
  * el producto no existe / está inactivo.
  */
@@ -105,10 +105,18 @@ final class MeneGrandeTransferBuilder
         }
 
         $origin = MeneGrandeOrderFlow::origin();
-        $destination = MeneGrandeOrderFlow::destination();
+        $destination = MeneGrandeOrderFlow::destinationFor($order);
 
-        if (! $origin instanceof Branch || ! $destination instanceof Branch) {
-            throw ValidationException::withMessages(['transfer' => 'No se encontró la sucursal Las Delicias o MENE GRANDE activa.']);
+        if (! $origin instanceof Branch) {
+            throw ValidationException::withMessages(['transfer' => 'No se encontró la sucursal Las Delicias activa.']);
+        }
+
+        if (! $destination instanceof Branch) {
+            throw ValidationException::withMessages(['transfer' => 'La sucursal destino del pedido no existe o está inactiva.']);
+        }
+
+        if ((int) $origin->getKey() === (int) $destination->getKey()) {
+            throw ValidationException::withMessages(['transfer' => 'El destino del pedido es la misma sucursal de origen; no se puede trasladar.']);
         }
 
         $actor = filled($user->email) ? (string) $user->email : (string) ($user->name ?? 'usuario');
@@ -117,7 +125,11 @@ final class MeneGrandeTransferBuilder
             $locked = Order::query()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
 
             if (! MeneGrandeOrderFlow::isMeneGrandeOrder($locked)) {
-                throw ValidationException::withMessages(['transfer' => 'Este pedido no es de reposición para MENE GRANDE.']);
+                throw ValidationException::withMessages(['transfer' => 'Este pedido no es un pedido de medicamentos de IntegraCorp.']);
+            }
+
+            if ((int) $locked->branch_id !== (int) $destination->getKey()) {
+                throw ValidationException::withMessages(['transfer' => 'El destino del pedido cambió. Recargue la página.']);
             }
 
             if (MeneGrandeOrderFlow::hasActiveTransfer($locked)) {

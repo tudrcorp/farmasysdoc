@@ -6,14 +6,16 @@ use App\Http\Controllers\Controller;
 use App\Models\Inventory;
 use App\Models\Product;
 use App\Support\Finance\DefaultVatRate;
+use App\Support\Inventory\ApiClientBranches;
 use App\Support\Inventory\InventoryStockHealth;
-use App\Support\Inventory\MeneGrandeBranch;
 use App\Support\Sales\ProductUnitPricingForBranch;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Throwable;
 
 /**
- * Existencias de la sucursal «MENE GRANDE - MAPFRE TDG» para IntegraCorp, con el costo de la fila y el
+ * Inventario TDG: existencias de una sucursal visible para la clave (`?branch_id=`; ver
+ * {@see ApiClientBranches}) para IntegraCorp, con el costo de la fila y el
  * precio que se cobra en caja (el mismo de {@see ProductUnitPricingForBranch::resolve()}: precio
  * especial de la sucursal → precio directo → precio calculado), todo en USD. No expone datos de
  * auditoría interna. Exige el permiso {@see \App\Enums\ApiClientAbility::MeneGrandeInventory} en el
@@ -21,12 +23,19 @@ use Throwable;
  */
 class ExternalMeneGrandeInventoryController extends Controller
 {
-    public function __invoke(): JsonResponse
+    public function __invoke(Request $request): JsonResponse
     {
-        $branch = MeneGrandeBranch::resolve();
+        $client = ApiClientBranches::client($request);
+
+        if ($client === null) {
+            return $this->json(['message' => 'Este cliente API no tiene permiso para este recurso.'], 403);
+        }
+
+        $resolved = ApiClientBranches::resolve($client, $request->query('branch_id'), forOrders: false);
+        $branch = $resolved['branch'];
 
         if ($branch === null) {
-            return $this->json(['message' => 'No hay una sucursal activa de MENE GRANDE.'], 404);
+            return $this->json(['message' => $resolved['message']], $resolved['status']);
         }
 
         $data = [];

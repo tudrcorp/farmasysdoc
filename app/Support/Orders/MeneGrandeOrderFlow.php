@@ -63,9 +63,25 @@ final class MeneGrandeOrderFlow
         return LasDeliciasBranch::resolve();
     }
 
+    /**
+     * Sucursal MENE GRANDE (destino histórico). Los pedidos nuevos guardan su destino en `branch_id`:
+     * usar {@see self::destinationFor()}.
+     */
     public static function destination(): ?Branch
     {
         return MeneGrandeBranch::resolve();
+    }
+
+    /**
+     * Sucursal a la que va el pedido (la que IntegraCorp eligió), si sigue activa.
+     */
+    public static function destinationFor(Order $order): ?Branch
+    {
+        if ($order->branch_id === null) {
+            return null;
+        }
+
+        return Branch::query()->whereKey($order->branch_id)->where('is_active', true)->first();
     }
 
     /**

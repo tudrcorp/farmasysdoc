@@ -67,7 +67,7 @@ class ProductTransferInfolist
                                     ->visible(fn (ProductTransfer $record): bool => ProductTransferStatus::isCompletedValue($record->status)),
                             ]),
                     ]),
-                Section::make('Pedido de IntegraCorp (MENE GRANDE)')
+                Section::make('Pedido de medicamentos de IntegraCorp')
                     ->icon(Heroicon::BuildingStorefront)
                     ->description('Este traslado surte un pedido de reposición. Lo completa IntegraCorp cuando aprueba lo recibido; si reporta una diferencia, vuelva el traslado a «Pendiente», corrija las líneas y póngalo otra vez «En proceso»: se emite una nueva nota de entrega y IntegraCorp lo vuelve a validar.')
                     ->visible(fn (ProductTransfer $record): bool => $record->order_id !== null)

@@ -24,7 +24,7 @@ final class ProductTransferCompletionService
 {
     public const PAYMENT_METHOD_TRANSFER_SALE = InternalBranchTransferSale::PAYMENT_METHOD;
 
-    public const PARTNER_APPROVAL_REQUIRED_MESSAGE = 'Este traslado surte un pedido de IntegraCorp para MENE GRANDE: se completa solo cuando IntegraCorp aprueba la recepción.';
+    public const PARTNER_APPROVAL_REQUIRED_MESSAGE = 'Este traslado surte un pedido de medicamentos de IntegraCorp: se completa solo cuando IntegraCorp aprueba la recepción.';
 
     public const MANAGER_OUTSIDE_DESTINATION_BRANCH_MESSAGE = 'No puede realizar labores de gerencia fuera de su sucursal.';
 

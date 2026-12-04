@@ -11,6 +11,7 @@ use App\Models\Order;
 use App\Models\ProductTransfer;
 use App\Services\Orders\MeneGrandeOrderApproval;
 use App\Services\Orders\MeneGrandeOrderPlacer;
+use App\Support\Inventory\ApiClientBranches;
 use App\Support\Orders\MeneGrandeOrderFlow;
 use App\Support\Orders\MeneGrandeTransferDocuments;
 use Illuminate\Http\JsonResponse;
@@ -18,15 +19,29 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Pedidos de reposición de IntegraCorp para MENE GRANDE: crear, consultar, aprobar el traslado o
- * reportar una diferencia. Exige el permiso «pedidos-mene-grande» en el cliente API.
+ * Pedido de Medicamentos de IntegraCorp (reposición por traslado desde Las Delicias): crear, consultar,
+ * aprobar el traslado o reportar una diferencia. Exige el permiso «pedidos-mene-grande» en el cliente
+ * API y solo opera sobre sucursales visibles para la clave ({@see ApiClientBranches}): si el
+ * administrador le quita una sucursal, la clave deja de ver y de aprobar los pedidos de esa sucursal.
  */
 class ExternalMeneGrandeOrderController extends Controller
 {
     public function store(StoreMeneGrandeOrderRequest $request, MeneGrandeOrderPlacer $placer): JsonResponse
     {
+        $client = ApiClientBranches::client($request);
+
+        if ($client === null) {
+            return $this->json(['message' => 'Este cliente API no tiene permiso para este recurso.'], 403);
+        }
+
+        $resolved = ApiClientBranches::resolve($client, $request->validated('branch_id'), forOrders: true);
+
+        if ($resolved['branch'] === null) {
+            return $this->json(['message' => $resolved['message']], $resolved['status']);
+        }
+
         try {
-            $result = $placer->place($request->validated(), $this->actor($request));
+            $result = $placer->place($request->validated(), $this->actor($request), $resolved['branch']);
         } catch (HttpException $exception) {
             return $this->json(['message' => $exception->getMessage()], $exception->getStatusCode());
         }
@@ -38,21 +53,19 @@ class ExternalMeneGrandeOrderController extends Controller
         ], $result['duplicate'] ? 200 : 201);
     }
 
-    public function show(string $order): JsonResponse
+    public function show(Request $request, string $order): JsonResponse
     {
-        $record = $this->find($order);
+        $record = $this->find($request, $order);
 
-        return $record === null
-            ? $this->json(['message' => 'No se encontró ese pedido de MENE GRANDE.'], 404)
-            : $this->json(['data' => $this->payload($record)]);
+        return $record instanceof JsonResponse ? $record : $this->json(['data' => $this->payload($record)]);
     }
 
     public function approve(ReviewMeneGrandeTransferRequest $request, string $order, MeneGrandeOrderApproval $approval): JsonResponse
     {
-        $record = $this->find($order);
+        $record = $this->find($request, $order);
 
-        if ($record === null) {
-            return $this->json(['message' => 'No se encontró ese pedido de MENE GRANDE.'], 404);
+        if ($record instanceof JsonResponse) {
+            return $record;
         }
 
         try {
@@ -62,7 +75,7 @@ class ExternalMeneGrandeOrderController extends Controller
         }
 
         return $this->json([
-            'message' => $result['already'] ? 'El traslado ya estaba aprobado.' : 'Traslado aprobado: el inventario ya está en MENE GRANDE.',
+            'message' => $result['already'] ? 'El traslado ya estaba aprobado.' : 'Traslado aprobado: el inventario ya está en '.($record->delivery_recipient_name ?: 'la sucursal destino').'.',
             'already' => $result['already'],
             'data' => $this->payload($record->fresh() ?? $record),
         ]);
@@ -70,10 +83,10 @@ class ExternalMeneGrandeOrderController extends Controller
 
     public function difference(ReviewMeneGrandeTransferRequest $request, string $order, MeneGrandeOrderApproval $approval): JsonResponse
     {
-        $record = $this->find($order);
+        $record = $this->find($request, $order);
 
-        if ($record === null) {
-            return $this->json(['message' => 'No se encontró ese pedido de MENE GRANDE.'], 404);
+        if ($record instanceof JsonResponse) {
+            return $record;
         }
 
         try {
@@ -88,12 +101,27 @@ class ExternalMeneGrandeOrderController extends Controller
         ]);
     }
 
-    private function find(string $orderNumber): ?Order
+    /**
+     * Pedido de reposición de una sucursal que la clave puede ver; si no, la respuesta de error.
+     */
+    private function find(Request $request, string $orderNumber): Order|JsonResponse
     {
-        return Order::query()
+        $order = Order::query()
             ->where('order_number', $orderNumber)
             ->where('fulfillment_channel', MeneGrandeOrderFlow::CHANNEL)
             ->first();
+
+        if ($order === null) {
+            return $this->json(['message' => 'No se encontró ese pedido de medicamentos.'], 404);
+        }
+
+        $client = ApiClientBranches::client($request);
+
+        if ($client === null || ! $client->canSeeBranch((int) $order->branch_id)) {
+            return $this->json(['message' => 'Esta clave del API ya no tiene acceso a la sucursal de este pedido. Pida al administrador de Farmadoc que la marque en la clave.'], 403);
+        }
+
+        return $order;
     }
 
     /**
@@ -120,6 +148,7 @@ class ExternalMeneGrandeOrderController extends Controller
             'order_number' => $order->order_number,
             'service_order_number' => $order->serviceOrder?->service_order_number,
             'destination' => $order->delivery_recipient_name,
+            'destination_branch_id' => $order->branch_id !== null ? (int) $order->branch_id : null,
             'status' => $flow,
             'order_status' => $order->status?->value,
             'created_at' => $order->created_at?->toIso8601String(),

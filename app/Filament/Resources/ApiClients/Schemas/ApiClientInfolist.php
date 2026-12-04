@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ApiClients\Schemas;
 use App\Enums\ApiClientAbility;
 use App\Filament\Resources\ApiClients\Pages\ViewApiClient;
 use App\Models\ApiClient;
+use App\Models\Branch;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Grid;
@@ -94,13 +95,9 @@ class ApiClientInfolist
                         TextEntry::make('allowed_ips')
                             ->label('IPs permitidas')
                             ->placeholder('Cualquier IP')
-                            ->formatStateUsing(function (?array $state): string {
-                                if (! is_array($state) || $state === []) {
-                                    return 'Cualquier IP';
-                                }
-
-                                return implode(', ', $state);
-                            })
+                            ->state(fn (ApiClient $record): string => is_array($record->allowed_ips) && $record->allowed_ips !== []
+                                ? implode(', ', array_map('strval', $record->allowed_ips))
+                                : 'Cualquier IP')
                             ->icon(Heroicon::ShieldCheck),
                         TextEntry::make('abilities')
                             ->label('Permisos especiales')
@@ -111,6 +108,17 @@ class ApiClientInfolist
                             )))
                             ->badge()
                             ->color('warning'),
+                        TextEntry::make('allowed_branch_ids')
+                            ->label('Sucursales visibles')
+                            ->placeholder('Ninguna')
+                            ->state(fn (ApiClient $record): array => Branch::query()
+                                ->whereKey($record->allowedBranchIds())
+                                ->orderBy('name')
+                                ->get(['id', 'name', 'is_active'])
+                                ->map(fn (Branch $branch): string => $branch->name.($branch->is_active ? '' : ' (inactiva)'))
+                                ->all())
+                            ->badge()
+                            ->color('info'),
                         TextEntry::make('last_used_at')
                             ->label('Último uso')
                             ->dateTime('d/m/Y H:i')

@@ -24,7 +24,7 @@ final class MeneGrandeOrderNotifier
     public static function orderReceived(Order $order, array $shortLines): void
     {
         $count = count($shortLines);
-        $body = 'Pedido '.$order->order_number.' de IntegraCorp para la sucursal MENE GRANDE - MAPFRE TDG.';
+        $body = 'Pedido '.$order->order_number.' de IntegraCorp para la sucursal '.($order->delivery_recipient_name ?: 'destino').'.';
 
         if ($count > 0) {
             $names = array_map(
@@ -35,7 +35,7 @@ final class MeneGrandeOrderNotifier
         }
 
         self::send(
-            $count > 0 ? 'Pedido MENE GRANDE con productos sin existencia' : 'Nuevo pedido MENE GRANDE',
+            $count > 0 ? 'Pedido de medicamentos con productos sin existencia' : 'Nuevo pedido de medicamentos de IntegraCorp',
             $body,
             $count > 0 ? 'warning' : 'info',
             'Ver orden de servicio',
@@ -47,7 +47,7 @@ final class MeneGrandeOrderNotifier
     {
         self::send(
             'IntegraCorp reportó una diferencia en el traslado '.$transfer->code,
-            'Lo enviado no coincide con lo recibido en MENE GRANDE. Vuelva el traslado a «Pendiente», corrija las líneas y póngalo otra vez «En proceso». Nota: '.mb_substr($note, 0, 400),
+            'Lo enviado no coincide con lo recibido en '.($transfer->toBranch?->name ?? 'la sucursal destino').'. Vuelva el traslado a «Pendiente», corrija las líneas y póngalo otra vez «En proceso». Nota: '.mb_substr($note, 0, 400),
             'danger',
             'Ver traslado',
             self::transferUrl($transfer),
@@ -58,7 +58,7 @@ final class MeneGrandeOrderNotifier
     {
         self::send(
             'Traslado '.$transfer->code.' aprobado por IntegraCorp',
-            'Aprobado por '.$approvedBy.'. El inventario ya se movió a MENE GRANDE - MAPFRE TDG y se emitió la nota de recibido.',
+            'Aprobado por '.$approvedBy.'. El inventario ya se movió a '.($transfer->toBranch?->name ?? 'la sucursal destino').' y se emitió la nota de recibido.',
             'success',
             'Ver traslado',
             self::transferUrl($transfer),

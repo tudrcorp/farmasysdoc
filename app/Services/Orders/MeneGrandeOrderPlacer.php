@@ -16,9 +16,10 @@ use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Crea el pedido de reposición de IntegraCorp para MENE GRANDE con su orden de servicio.
+ * Crea el Pedido de Medicamentos de IntegraCorp (reposición por traslado) con su orden de servicio.
  *
- * - El destino (MENE GRANDE) lo fija el servidor; el cliente no puede cambiarlo.
+ * - El destino llega ya validado contra las sucursales visibles de la clave
+ *   ({@see \App\Support\Inventory\ApiClientBranches}); el origen siempre es Las Delicias.
  * - Idempotente por número de pedido: reenviar el mismo pedido devuelve el que ya existe.
  * - Los productos sin existencia en Las Delicias SÍ entran al pedido; se avisa a los administradores.
  */
@@ -30,19 +31,19 @@ final class MeneGrandeOrderPlacer
      * @param  array{partner_company: string, client_id: int, order_number: string, notes?: string|null, requested_by?: string|null, items: list<array{product_id: int, quantity: int|float}>}  $data
      * @return array{order: Order, duplicate: bool}
      */
-    public function place(array $data, string $actor): array
+    public function place(array $data, string $actor, Branch $destination): array
     {
         $partner = PartnerCompany::query()->where('code', $data['partner_company'])->firstOrFail();
         $existing = $this->existing($data['order_number']);
 
         if ($existing !== null) {
-            return $this->duplicateOf($existing, $partner);
+            return $this->duplicateOf($existing, $partner, $destination);
         }
 
-        $destination = MeneGrandeOrderFlow::destination();
+        $origin = MeneGrandeOrderFlow::origin();
 
-        if (! $destination instanceof Branch) {
-            throw new HttpException(409, 'No hay una sucursal activa de MENE GRANDE en Farmadoc.');
+        if (! $origin instanceof Branch || (int) $origin->getKey() === (int) $destination->getKey()) {
+            throw new HttpException(422, 'La sucursal destino no puede ser la misma desde donde sale la mercancía.');
         }
 
         $items = $this->mergedItems($data['items']);
@@ -115,7 +116,7 @@ final class MeneGrandeOrderPlacer
                 throw $exception;
             }
 
-            return $this->duplicateOf($existing, $partner);
+            return $this->duplicateOf($existing, $partner, $destination);
         }
 
         MeneGrandeOrderNotifier::orderReceived($order, MeneGrandeOrderFlow::shortLines($order));
@@ -131,10 +132,14 @@ final class MeneGrandeOrderPlacer
     /**
      * @return array{order: Order, duplicate: bool}
      */
-    private function duplicateOf(Order $order, PartnerCompany $partner): array
+    private function duplicateOf(Order $order, PartnerCompany $partner, Branch $destination): array
     {
         if (! MeneGrandeOrderFlow::isMeneGrandeOrder($order) || (int) $order->partner_company_id !== (int) $partner->getKey()) {
-            throw new HttpException(409, 'Ya existe un pedido con ese número que no es de reposición para MENE GRANDE.');
+            throw new HttpException(409, 'Ya existe un pedido con ese número que no es un pedido de medicamentos de IntegraCorp.');
+        }
+
+        if ((int) $order->branch_id !== (int) $destination->getKey()) {
+            throw new HttpException(409, 'Ya existe un pedido con ese número para otra sucursal ('.$order->delivery_recipient_name.').');
         }
 
         return ['order' => $order->load(['items', 'serviceOrder']), 'duplicate' => true];

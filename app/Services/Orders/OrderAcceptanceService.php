@@ -47,7 +47,7 @@ final class OrderAcceptanceService
 
             if (MeneGrandeOrderFlow::isMeneGrandeOrder($locked)) {
                 throw ValidationException::withMessages([
-                    'order' => 'Este pedido es una reposición para MENE GRANDE: se surte con «Crear traslado a MENE GRANDE» desde su orden de servicio.',
+                    'order' => 'Este es un pedido de medicamentos de IntegraCorp: se surte con «Crear traslado» desde su orden de servicio.',
                 ]);
             }
 
@@ -243,7 +243,7 @@ final class OrderAcceptanceService
 
             if (MeneGrandeOrderFlow::isMeneGrandeOrder($locked)) {
                 throw ValidationException::withMessages([
-                    'order' => 'Este pedido es una reposición para MENE GRANDE: se surte con un traslado, no con envío.',
+                    'order' => 'Este es un pedido de medicamentos de IntegraCorp: se surte con un traslado, no con envío.',
                 ]);
             }
 

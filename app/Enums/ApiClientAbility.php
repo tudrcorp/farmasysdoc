@@ -18,8 +18,8 @@ enum ApiClientAbility: string
     public function label(): string
     {
         return match ($this) {
-            self::MeneGrandeInventory => 'Inventario de MENE GRANDE - MAPFRE TDG (solo existencias)',
-            self::MeneGrandeOrders => 'Pedidos de reposición para MENE GRANDE (catálogo, pedidos y aprobación de traslados)',
+            self::MeneGrandeInventory => 'Inventario TDG (existencias de las sucursales visibles)',
+            self::MeneGrandeOrders => 'Pedido de Medicamentos (catálogo, pedidos y aprobación de traslados a las sucursales visibles)',
         };
     }
 }

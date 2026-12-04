@@ -4,22 +4,37 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Inventory;
+use App\Support\Inventory\ApiClientBranches;
 use App\Support\Orders\MeneGrandeOrderFlow;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
- * Catálogo para pedir reposición a MENE GRANDE: productos activos de Las Delicias con lo disponible
- * en Las Delicias y lo que hay hoy en MENE GRANDE. Sin costos ni precios.
+ * Catálogo de Pedido de Medicamentos: productos activos de Las Delicias con lo disponible en Las Delicias
+ * y lo que hay hoy en la sucursal destino (`?branch_id=`, una de las visibles para la clave; ver
+ * {@see ApiClientBranches}). Sin costos ni precios.
  */
 class ExternalMeneGrandeCatalogController extends Controller
 {
-    public function __invoke(): JsonResponse
+    public function __invoke(Request $request): JsonResponse
     {
-        $origin = MeneGrandeOrderFlow::origin();
-        $destination = MeneGrandeOrderFlow::destination();
+        $client = ApiClientBranches::client($request);
 
-        if ($origin === null || $destination === null) {
-            return $this->json(['message' => 'No se encontró la sucursal Las Delicias o MENE GRANDE activa.'], 404);
+        if ($client === null) {
+            return $this->json(['message' => 'Este cliente API no tiene permiso para este recurso.'], 403);
+        }
+
+        $resolved = ApiClientBranches::resolve($client, $request->query('branch_id'), forOrders: true);
+        $destination = $resolved['branch'];
+
+        if ($destination === null) {
+            return $this->json(['message' => $resolved['message']], $resolved['status']);
+        }
+
+        $origin = MeneGrandeOrderFlow::origin();
+
+        if ($origin === null) {
+            return $this->json(['message' => 'No se encontró la sucursal Las Delicias activa.'], 404);
         }
 
         $destinationStock = Inventory::query()

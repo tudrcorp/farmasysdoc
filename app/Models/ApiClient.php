@@ -22,6 +22,7 @@ class ApiClient extends Model
         'last_used_at',
         'allowed_ips',
         'abilities',
+        'allowed_branch_ids',
     ];
 
     /**
@@ -34,12 +35,40 @@ class ApiClient extends Model
             'last_used_at' => 'datetime',
             'allowed_ips' => 'array',
             'abilities' => 'array',
+            'allowed_branch_ids' => 'array',
         ];
     }
 
     public function hasAbility(ApiClientAbility $ability): bool
     {
         return is_array($this->abilities) && in_array($ability->value, $this->abilities, true);
+    }
+
+    /**
+     * Sucursales que la clave puede ver en Inventario TDG y Pedido de Medicamentos (vacío = ninguna).
+     *
+     * @return list<int>
+     */
+    public function allowedBranchIds(): array
+    {
+        if (! is_array($this->allowed_branch_ids)) {
+            return [];
+        }
+
+        $ids = [];
+
+        foreach ($this->allowed_branch_ids as $id) {
+            if (is_int($id) || (is_string($id) && ctype_digit($id))) {
+                $ids[(int) $id] = (int) $id;
+            }
+        }
+
+        return array_values(array_filter($ids, fn (int $id): bool => $id > 0));
+    }
+
+    public function canSeeBranch(int $branchId): bool
+    {
+        return in_array($branchId, $this->allowedBranchIds(), true);
     }
 
     public static function hashToken(string $plainTextToken): string

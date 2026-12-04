@@ -55,7 +55,7 @@ class ViewOrderService extends ViewRecord
 
         $transfer = MeneGrandeOrderFlow::currentTransfer($order);
 
-        return 'Reposición de IntegraCorp para MENE GRANDE - MAPFRE TDG. '.match (true) {
+        return 'Pedido de medicamentos de IntegraCorp para '.($order->delivery_recipient_name ?: 'la sucursal destino').'. '.match (true) {
             $transfer === null => 'Falta crear el traslado desde Las Delicias.',
             default => 'Traslado '.$transfer->code.': '.$transfer->status?->label().'.',
         };
@@ -97,13 +97,13 @@ class ViewOrderService extends ViewRecord
     private function createMeneGrandeTransferAction(): Action
     {
         return Action::make('createMeneGrandeTransfer')
-            ->label('Crear traslado a MENE GRANDE')
+            ->label(fn (): string => 'Crear traslado a '.($this->meneGrandeOrder()?->delivery_recipient_name ?: 'la sucursal destino'))
             ->icon(Heroicon::ArrowsRightLeft)
             ->color('warning')
             ->visible(fn (): bool => ($order = $this->meneGrandeOrder()) !== null
                 && ! MeneGrandeOrderFlow::hasActiveTransfer($order)
                 && MeneGrandeTransferBuilder::canBuild(Auth::user()))
-            ->modalHeading('Crear traslado a MENE GRANDE')
+            ->modalHeading(fn (): string => 'Crear traslado a '.($this->meneGrandeOrder()?->delivery_recipient_name ?: 'la sucursal destino'))
             ->modalDescription('Se arma con los productos del pedido y lo disponible hoy en Las Delicias. Revise las líneas antes de crearlo.')
             ->modalContent(function () {
                 $order = $this->meneGrandeOrder();
@@ -111,7 +111,7 @@ class ViewOrderService extends ViewRecord
                 return view('filament.order-services.mene-grande-transfer-preview', [
                     'lines' => $order !== null ? app(MeneGrandeTransferBuilder::class)->preview($order) : [],
                     'origin' => MeneGrandeOrderFlow::origin()?->name ?? 'Las Delicias',
-                    'destination' => MeneGrandeOrderFlow::destination()?->name ?? 'MENE GRANDE',
+                    'destination' => ($order !== null ? MeneGrandeOrderFlow::destinationFor($order)?->name : null) ?? ($order?->delivery_recipient_name ?: 'la sucursal destino'),
                 ]);
             })
             ->modalWidth('4xl')

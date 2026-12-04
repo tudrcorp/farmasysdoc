@@ -114,7 +114,7 @@ class OrderServiceInfolist
 
                 Section::make('Productos solicitados')
                     ->description(fn (OrderService $record): string => $record->order instanceof Order && MeneGrandeOrderFlow::currentTransfer($record->order) !== null
-                        ? 'Lo que pidió IntegraCorp y lo que lleva el traslado a MENE GRANDE.'
+                        ? 'Lo que pidió IntegraCorp y lo que lleva el traslado a la sucursal destino.'
                         : 'Lo que pidió IntegraCorp y lo disponible hoy en Las Delicias. Al crear el traslado solo viaja lo disponible.')
                     ->icon(Heroicon::ShoppingCart)
                     ->visible(fn (OrderService $record): bool => MeneGrandeOrderFlow::isMeneGrandeOrder($record->order))

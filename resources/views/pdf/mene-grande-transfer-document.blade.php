@@ -81,12 +81,12 @@
         </tr>
     </table>
 
-    <h1>{{ $title }} · Reposición MENE GRANDE</h1>
+    <h1>{{ $title }} · Pedido de medicamentos</h1>
     <p class="lead">
         @if ($isReceipt)
-            Constancia de que MENE GRANDE recibió y aprobó los productos del traslado {{ $p['transfer_code'] ?? '' }}. Documento no fiscal.
+            Constancia de que {{ $p['destination'] ?? 'la sucursal destino' }} recibió y aprobó los productos del traslado {{ $p['transfer_code'] ?? '' }}. Documento no fiscal.
         @else
-            Constancia de los productos que salen de {{ $p['origin'] ?? 'Las Delicias' }} hacia {{ $p['destination'] ?? 'MENE GRANDE' }} en el traslado {{ $p['transfer_code'] ?? '' }}. Documento no fiscal.
+            Constancia de los productos que salen de {{ $p['origin'] ?? 'Las Delicias' }} hacia {{ $p['destination'] ?? 'Sucursal destino' }} en el traslado {{ $p['transfer_code'] ?? '' }}. Documento no fiscal.
         @endif
     </p>
 
@@ -179,12 +179,12 @@
     <table class="signs">
         <tr>
             @if ($isReceipt)
-                <td style="width: 50%;"><div class="rule">Recibido por</div>{{ $p['destination'] ?? 'MENE GRANDE' }}<br>Nombre, cédula y firma</td>
+                <td style="width: 50%;"><div class="rule">Recibido por</div>{{ $p['destination'] ?? 'Sucursal destino' }}<br>Nombre, cédula y firma</td>
                 <td style="width: 50%;"><div class="rule">Aprobado por</div>{{ $p['approved_by'] ?? $issued_by ?? 'IntegraCorp' }} · IntegraCorp</td>
             @else
                 <td style="width: 33%;"><div class="rule">Entregado por</div>{{ $p['origin'] ?? 'Las Delicias' }}<br>{{ $issued_by ?? '' }}</td>
                 <td style="width: 34%;"><div class="rule">Transportado por</div>{{ $p['delivery_person'] ?? 'Nombre, cédula y firma' }}</td>
-                <td style="width: 33%;"><div class="rule">Recibido por</div>{{ $p['destination'] ?? 'MENE GRANDE' }}<br>Nombre, cédula y firma</td>
+                <td style="width: 33%;"><div class="rule">Recibido por</div>{{ $p['destination'] ?? 'Sucursal destino' }}<br>Nombre, cédula y firma</td>
             @endif
         </tr>
     </table>

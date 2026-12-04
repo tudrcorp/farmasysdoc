@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\ExternalInventoryController;
 use App\Http\Controllers\Api\ExternalMeneGrandeCatalogController;
 use App\Http\Controllers\Api\ExternalMeneGrandeInventoryController;
 use App\Http\Controllers\Api\ExternalMeneGrandeOrderController;
+use App\Http\Controllers\Api\ExternalVisibleBranchesController;
 use App\Http\Controllers\Api\ExternalOrderAcceptanceNoteController;
 use App\Http\Controllers\Api\ExternalOrderController;
 use App\Http\Controllers\Api\ExternalOrderStatusController;
@@ -88,6 +89,9 @@ Route::prefix('external')
             ->name('api.external.inventory-by-branch.index');
         Route::get('/inventory/las-delicias', ExternalPrincipalInventoryController::class)
             ->name('api.external.inventory.las-delicias');
+        Route::get('/visible-branches', ExternalVisibleBranchesController::class)
+            ->middleware(['api.ability:inventario-mene-grande,pedidos-mene-grande', 'throttle:60,1'])
+            ->name('api.external.visible-branches');
         Route::get('/inventory/mene-grande', ExternalMeneGrandeInventoryController::class)
             ->middleware(['api.ability:inventario-mene-grande', 'throttle:30,1'])
             ->name('api.external.inventory.mene-grande');

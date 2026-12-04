@@ -4,14 +4,20 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Inventory;
+use App\Models\Product;
+use App\Support\Finance\DefaultVatRate;
 use App\Support\Inventory\InventoryStockHealth;
 use App\Support\Inventory\MeneGrandeBranch;
+use App\Support\Sales\ProductUnitPricingForBranch;
 use Illuminate\Http\JsonResponse;
+use Throwable;
 
 /**
- * Existencias de la sucursal «MENE GRANDE - MAPFRE TDG» para IntegraCorp. Solo cantidades: no expone
- * costos, precios, IVA ni datos de auditoría interna. Exige el permiso
- * {@see \App\Enums\ApiClientAbility::MeneGrandeInventory} en el cliente API.
+ * Existencias de la sucursal «MENE GRANDE - MAPFRE TDG» para IntegraCorp, con el costo de la fila y el
+ * precio que se cobra en caja (el mismo de {@see ProductUnitPricingForBranch::resolve()}: precio
+ * especial de la sucursal → precio directo → precio calculado), todo en USD. No expone datos de
+ * auditoría interna. Exige el permiso {@see \App\Enums\ApiClientAbility::MeneGrandeInventory} en el
+ * cliente API; quién ve los costos lo decide IntegraCorp con un permiso propio.
  */
 class ExternalMeneGrandeInventoryController extends Controller
 {
@@ -30,17 +36,19 @@ class ExternalMeneGrandeInventoryController extends Controller
                 'id', 'branch_id', 'product_id', 'product_category_id', 'quantity', 'reserved_quantity',
                 'reorder_point', 'minimum_stock', 'maximum_stock', 'storage_location', 'allow_negative_stock',
                 'active_ingredient', 'concentration', 'presentation_type', 'last_movement_at',
-                'last_stock_take_at', 'updated_at',
+                'last_stock_take_at', 'updated_at', 'cost_price', 'cost_plus_vat', 'final_price_without_vat',
+                'final_price_with_vat', 'branch_special_price',
             ])
             ->where('branch_id', $branch->id)
             ->with([
-                'product:id,name,barcode,is_active',
+                'product:id,name,barcode,is_active,product_category_id,applies_vat,sale_price,direct_price,cost_price,express_branch_prices',
+                'product.productCategory:id,name',
                 'productCategory:id,name',
             ])
             ->orderBy('id')
-            ->chunkById(500, function ($rows) use (&$data): void {
+            ->chunkById(500, function ($rows) use (&$data, $branch): void {
                 foreach ($rows as $inventory) {
-                    $data[] = $this->row($inventory);
+                    $data[] = $this->row($inventory, (int) $branch->id);
                 }
             });
 
@@ -53,6 +61,7 @@ class ExternalMeneGrandeInventoryController extends Controller
                 'state' => $branch->state,
             ],
             'generated_at' => now()->toIso8601String(),
+            'currency' => 'USD',
             'count' => count($data),
             'data' => $data,
         ]);
@@ -61,7 +70,7 @@ class ExternalMeneGrandeInventoryController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function row(Inventory $inventory): array
+    private function row(Inventory $inventory, int $branchId): array
     {
         $product = $inventory->product;
         $ingredients = is_array($inventory->active_ingredient)
@@ -91,7 +100,77 @@ class ExternalMeneGrandeInventoryController extends Controller
             'last_movement_at' => $inventory->last_movement_at?->toIso8601String(),
             'last_stock_take_at' => $inventory->last_stock_take_at?->toIso8601String(),
             'updated_at' => $inventory->updated_at?->toIso8601String(),
+            ...$this->pricing($inventory, $branchId),
         ];
+    }
+
+    /**
+     * Costo de la fila y precio de venta que se cobra hoy en la sucursal. Si el cálculo falla para un
+     * producto, ese producto sale sin montos en lugar de tumbar todo el inventario.
+     *
+     * @return array{cost_price: float|null, cost_with_vat: float|null, sale_price: float|null, sale_price_with_vat: float|null, applies_vat: bool|null, price_source: string|null}
+     */
+    private function pricing(Inventory $inventory, int $branchId): array
+    {
+        $product = $inventory->product;
+        $empty = ['cost_price' => null, 'cost_with_vat' => null, 'sale_price' => null, 'sale_price_with_vat' => null, 'applies_vat' => null, 'price_source' => null];
+
+        if ($product === null) {
+            return $empty;
+        }
+
+        try {
+            $price = ProductUnitPricingForBranch::resolve($product, $branchId, $inventory);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $empty;
+        }
+
+        $directPrice = $product->getAttribute('direct_price');
+        [$cost, $costWithVat] = $this->cost($inventory, $product);
+
+        return [
+            'cost_price' => $cost,
+            'cost_with_vat' => $costWithVat,
+            'sale_price' => round(max(0.0, (float) $price['unit_net']), 2),
+            'sale_price_with_vat' => round(max(0.0, (float) $price['unit_final']), 2),
+            'applies_vat' => (bool) $price['applies_vat'],
+            'price_source' => match (true) {
+                $inventory->branchSpecialPriceAmount() !== null => 'special',
+                $directPrice !== null && $directPrice !== '' => 'direct',
+                default => 'calculated',
+            },
+        ];
+    }
+
+    /**
+     * Costo unitario sin IVA y con IVA. La fila de la sucursal manda; si aún no tiene costo (filas
+     * creadas por traslado antes de tomar la foto financiera), se usa el costo de la ficha del producto,
+     * igual que el precio cae al precio de lista.
+     *
+     * @return array{0: float|null, 1: float|null}
+     */
+    private function cost(Inventory $inventory, Product $product): array
+    {
+        $rowCost = round(max(0.0, (float) ($inventory->cost_price ?? 0)), 4);
+
+        if ($rowCost > 0.0) {
+            $rowWithVat = round(max(0.0, (float) ($inventory->cost_plus_vat ?? 0)), 4);
+
+            return [$rowCost, $rowWithVat > 0.0 ? $rowWithVat : $rowCost];
+        }
+
+        $raw = $product->getAttribute('cost_price');
+
+        if ($raw === null || $raw === '') {
+            return [null, null];
+        }
+
+        $productCost = round(max(0.0, (float) $raw), 4);
+        $vatRate = $product->applies_vat ? max(0.0, DefaultVatRate::percent()) : 0.0;
+
+        return [$productCost, round($productCost + $productCost * $vatRate / 100, 4)];
     }
 
     /**

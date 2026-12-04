@@ -13,6 +13,7 @@ use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\User;
 use App\Support\Audit\ProductTransferSaleAuditLogger;
+use App\Support\Orders\MeneGrandeOrderFlow;
 use App\Support\ProductTransferStockValidator;
 use App\Support\Sales\InternalBranchTransferSale;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,8 @@ use Illuminate\Validation\ValidationException;
 final class ProductTransferCompletionService
 {
     public const PAYMENT_METHOD_TRANSFER_SALE = InternalBranchTransferSale::PAYMENT_METHOD;
+
+    public const PARTNER_APPROVAL_REQUIRED_MESSAGE = 'Este traslado surte un pedido de IntegraCorp para MENE GRANDE: se completa solo cuando IntegraCorp aprueba la recepción.';
 
     public const MANAGER_OUTSIDE_DESTINATION_BRANCH_MESSAGE = 'No puede realizar labores de gerencia fuera de su sucursal.';
 
@@ -72,6 +75,12 @@ final class ProductTransferCompletionService
             ]);
         }
 
+        if (MeneGrandeOrderFlow::isLinkedTransfer($transfer)) {
+            throw ValidationException::withMessages([
+                'data.status' => self::PARTNER_APPROVAL_REQUIRED_MESSAGE,
+            ]);
+        }
+
         if (! $this->userMayMarkCompleted($user, $transfer)) {
             throw ValidationException::withMessages([
                 'data.status' => $user->isManager()
@@ -80,6 +89,38 @@ final class ProductTransferCompletionService
             ]);
         }
 
+        $this->perform($transfer, self::actorLabel($user), $user);
+    }
+
+    /**
+     * Completa el traslado de un pedido de IntegraCorp (MENE GRANDE) cuando IntegraCorp aprueba la
+     * recepción. Lo llama solo {@see \App\Services\Orders\MeneGrandeOrderApproval}, que ya validó el
+     * permiso del cliente API, el estado y la huella de las líneas.
+     *
+     * @throws ValidationException
+     */
+    public function completeApprovedByPartner(ProductTransfer $transfer, string $actor): void
+    {
+        if ($transfer->sale_id !== null) {
+            return;
+        }
+
+        if ($transfer->status !== ProductTransferStatus::InProgress || $transfer->partner_approved_at === null) {
+            throw ValidationException::withMessages([
+                'data.status' => 'El traslado no está «En proceso» o no tiene la aprobación de IntegraCorp.',
+            ]);
+        }
+
+        $this->perform($transfer, $actor, null);
+    }
+
+    /**
+     * Movimiento de inventario, venta a costo en la sucursal emisora y cierre del traslado.
+     *
+     * @throws ValidationException
+     */
+    private function perform(ProductTransfer $transfer, string $actor, ?User $user): void
+    {
         $transfer->load(['items' => fn ($q) => $q->orderBy('id'), 'items.product']);
 
         if ($transfer->items->isEmpty()) {
@@ -88,7 +129,7 @@ final class ProductTransferCompletionService
             ]);
         }
 
-        DB::transaction(function () use ($transfer, $user): void {
+        DB::transaction(function () use ($transfer, $user, $actor): void {
             $locked = ProductTransfer::query()
                 ->whereKey($transfer->getKey())
                 ->lockForUpdate()
@@ -109,7 +150,6 @@ final class ProductTransferCompletionService
                 (int) $locked->getKey(),
             );
 
-            $actor = self::actorLabel($user);
             $fromBranchId = (int) $locked->from_branch_id;
             $toBranchId = (int) $locked->to_branch_id;
             $creditDestinationInventory = ! ProductTransferSaleAuditLogger::isSaleTransfer($locked);
@@ -274,7 +314,7 @@ final class ProductTransferCompletionService
                 'updated_by' => $actor,
             ])->save();
 
-            if (ProductTransferSaleAuditLogger::isSaleTransfer($locked)) {
+            if ($user instanceof User && ProductTransferSaleAuditLogger::isSaleTransfer($locked)) {
                 ProductTransferSaleAuditLogger::logCompleted($locked->fresh(), $user, (int) $sale->id);
             }
         });

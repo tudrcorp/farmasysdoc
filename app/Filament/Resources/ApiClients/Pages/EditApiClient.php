@@ -30,6 +30,6 @@ class EditApiClient extends EditRecord
      */
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        return $this->normalizeAllowedIpsInFormData($data);
+        return $this->normalizeAbilitiesInFormData($this->normalizeAllowedIpsInFormData($data));
     }
 }

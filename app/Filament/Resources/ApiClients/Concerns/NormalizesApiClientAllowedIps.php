@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ApiClients\Concerns;
 
+use App\Enums\ApiClientAbility;
 use Illuminate\Validation\ValidationException;
 
 trait NormalizesApiClientAllowedIps
@@ -31,6 +32,29 @@ trait NormalizesApiClientAllowedIps
         }
 
         $data['allowed_ips'] = $ips === [] ? null : $ips;
+
+        return $data;
+    }
+
+    /**
+     * Solo permisos conocidos, sin repetir; vacío se guarda como NULL.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function normalizeAbilitiesInFormData(array $data): array
+    {
+        if (! array_key_exists('abilities', $data)) {
+            return $data;
+        }
+
+        $raw = is_array($data['abilities']) ? $data['abilities'] : [];
+        $abilities = array_values(array_unique(array_filter(
+            $raw,
+            fn (mixed $value): bool => is_string($value) && ApiClientAbility::tryFrom($value) !== null,
+        )));
+
+        $data['abilities'] = $abilities === [] ? null : $abilities;
 
         return $data;
     }

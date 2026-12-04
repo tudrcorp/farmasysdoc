@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\ApiClientAbility;
 use Database\Factories\ApiClientFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +21,7 @@ class ApiClient extends Model
         'is_active',
         'last_used_at',
         'allowed_ips',
+        'abilities',
     ];
 
     /**
@@ -31,7 +33,13 @@ class ApiClient extends Model
             'is_active' => 'boolean',
             'last_used_at' => 'datetime',
             'allowed_ips' => 'array',
+            'abilities' => 'array',
         ];
+    }
+
+    public function hasAbility(ApiClientAbility $ability): bool
+    {
+        return is_array($this->abilities) && in_array($ability->value, $this->abilities, true);
     }
 
     public static function hashToken(string $plainTextToken): string

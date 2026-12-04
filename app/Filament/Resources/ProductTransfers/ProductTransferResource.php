@@ -12,6 +12,7 @@ use App\Filament\Resources\ProductTransfers\Schemas\ProductTransferForm;
 use App\Filament\Resources\ProductTransfers\Schemas\ProductTransferInfolist;
 use App\Filament\Resources\ProductTransfers\Tables\ProductTransfersTable;
 use App\Models\ProductTransfer;
+use App\Models\ProductTransferDocument;
 use App\Models\User;
 use App\Services\Inventory\ProductTransferCompletionService;
 use App\Support\Audit\ProductTransferSaleAuditLogger;
@@ -163,6 +164,12 @@ class ProductTransferResource extends Resource
             return false;
         }
 
+        // Pedido de MENE GRANDE: lo despachado queda fijo en la nota de entrega. Para corregirlo se
+        // vuelve a «Pendiente» (la nota se anula) y al pasar otra vez a «En proceso» se emite otra.
+        if ($record->order_id !== null && $record->status !== ProductTransferStatus::Pending) {
+            return false;
+        }
+
         $user = Auth::user();
 
         return $user instanceof User && $user->isAdministrator();
@@ -171,6 +178,35 @@ class ProductTransferResource extends Resource
     /**
      * Delivery toma un traslado pendiente: estado En proceso y registro del usuario.
      */
+    /**
+     * Abre la nota vigente (entrega o recibido) de un traslado de MENE GRANDE en PDF.
+     */
+    public static function documentAction(string $type): Action
+    {
+        $resolve = static function (ProductTransfer $record) use ($type): ?ProductTransferDocument {
+            if ($record->order_id === null) {
+                return null;
+            }
+
+            $documents = $record->relationLoaded('documents')
+                ? $record->documents
+                : $record->documents()->where('status', ProductTransferDocument::STATUS_ACTIVE)->get();
+
+            return $documents->first(fn (ProductTransferDocument $document): bool => $document->type === $type && $document->isActive());
+        };
+
+        return Action::make($type === ProductTransferDocument::TYPE_RECEIPT ? 'receiptNote' : 'deliveryNote')
+            ->label(ProductTransferDocument::titleFor($type))
+            ->icon($type === ProductTransferDocument::TYPE_RECEIPT ? Heroicon::DocumentCheck : Heroicon::Truck)
+            ->color('gray')
+            ->tooltip(fn (ProductTransfer $record): ?string => $resolve($record)?->number)
+            ->url(fn (ProductTransfer $record): ?string => ($document = $resolve($record)) !== null
+                ? route('product-transfer-documents.pdf', ['document' => $document->getKey()])
+                : null)
+            ->openUrlInNewTab()
+            ->visible(fn (ProductTransfer $record): bool => $resolve($record) !== null);
+    }
+
     public static function takeTransferAction(): Action
     {
         return Action::make('takeTransfer')
@@ -446,7 +482,7 @@ class ProductTransferResource extends Resource
 
     public static function shouldShowMarkCompletedAction(ProductTransfer $record): bool
     {
-        if ($record->sale_id !== null) {
+        if ($record->sale_id !== null || $record->order_id !== null) {
             return false;
         }
 
@@ -506,6 +542,11 @@ class ProductTransferResource extends Resource
             && ! $user->isAdministrator()
             && ! app(ProductTransferCompletionService::class)->userMayMarkCompleted($user, $record)
         ) {
+            unset($options[ProductTransferStatus::Completed->value]);
+        }
+
+        // Traslado de un pedido de IntegraCorp (MENE GRANDE): solo IntegraCorp lo completa al aprobar.
+        if ($record->order_id !== null) {
             unset($options[ProductTransferStatus::Completed->value]);
         }
 

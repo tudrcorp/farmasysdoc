@@ -35,6 +35,29 @@ class EditProductTransfer extends EditRecord
         $willComplete = ($data['status'] ?? '') === ProductTransferStatus::Completed->value
             && ! ProductTransferStatus::isCompletedValue($record->status);
 
+        if ($record->order_id !== null) {
+            if ($willComplete) {
+                throw ValidationException::withMessages([
+                    'data.status' => ProductTransferCompletionService::PARTNER_APPROVAL_REQUIRED_MESSAGE,
+                ]);
+            }
+
+            if ($record->status !== ProductTransferStatus::Pending) {
+                throw ValidationException::withMessages([
+                    'data.status' => 'Este traslado ya tiene nota de entrega. Para corregir las líneas, vuelva su estatus a «Pendiente» con «Cambiar estatus».',
+                ]);
+            }
+
+            // El estatus se cambia con «Cambiar estatus», después de guardar las líneas: así la nota de
+            // entrega siempre recoge las líneas guardadas.
+            $data['status'] = $record->status->value;
+
+            // El origen y el destino de un traslado de MENE GRANDE no cambian; solo se corrigen las líneas.
+            $data['from_branch_id'] = $record->from_branch_id;
+            $data['to_branch_id'] = $record->to_branch_id;
+            $toBranchId = (int) $record->to_branch_id;
+        }
+
         if ($willComplete && $record->status !== ProductTransferStatus::InProgress) {
             throw ValidationException::withMessages([
                 'data.status' => 'Solo puede marcarse «Completado» un traslado que esté «En proceso». Use la acción «Marcar completado» en el listado o la vista del traslado.',

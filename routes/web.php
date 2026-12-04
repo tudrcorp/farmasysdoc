@@ -25,6 +25,7 @@ use App\Http\Controllers\Partners\PartnerAgreementDocumentController;
 use App\Http\Controllers\Partners\PartnerCompanyDocumentController;
 use App\Http\Controllers\Partners\PartnerDeliveryNoteController;
 use App\Http\Controllers\PettyCash\PettyCashApprovalController;
+use App\Http\Controllers\ProductTransfers\ProductTransferDocumentPdfController;
 use App\Http\Controllers\ProductTransfers\ProductTransferReportPdfController;
 use App\Http\Controllers\ProductTransfers\ProductTransferSaleReportPdfController;
 use App\Http\Controllers\Public\PartnerGuestOrderPdfController;
@@ -247,6 +248,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('product-transfers/report-pdf', ProductTransferReportPdfController::class)
         ->middleware('signed')
         ->name('product-transfers.report-pdf');
+
+    Route::get('product-transfer-documents/{document}/pdf', ProductTransferDocumentPdfController::class)
+        ->whereNumber('document')
+        ->name('product-transfer-documents.pdf');
 
     Route::get('product-transfer-sales/report-pdf', ProductTransferSaleReportPdfController::class)
         ->middleware('signed')

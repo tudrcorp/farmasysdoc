@@ -25,7 +25,7 @@ class CreateApiClient extends CreateRecord
      */
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        $data = $this->normalizeAllowedIpsInFormData($data);
+        $data = $this->normalizeAbilitiesInFormData($this->normalizeAllowedIpsInFormData($data));
 
         $this->plainToken = ApiClient::generatePlainToken();
         $data['token_hash'] = ApiClient::hashToken($this->plainToken);

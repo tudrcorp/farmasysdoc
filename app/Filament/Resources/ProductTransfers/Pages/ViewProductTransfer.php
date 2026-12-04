@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ProductTransfers\Pages;
 use App\Filament\Resources\ProductTransfers\ProductTransferResource;
 use App\Filament\Resources\Sales\SaleResource;
 use App\Models\ProductTransfer;
+use App\Models\ProductTransferDocument;
 use App\Models\User;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
@@ -32,6 +33,8 @@ class ViewProductTransfer extends ViewRecord
                 })
                 ->visible(fn (): bool => $this->getRecord() instanceof ProductTransfer
                     && $this->getRecord()->sale_id !== null),
+            ProductTransferResource::documentAction(ProductTransferDocument::TYPE_DELIVERY),
+            ProductTransferResource::documentAction(ProductTransferDocument::TYPE_RECEIPT),
             ProductTransferResource::takeTransferAction(),
             ProductTransferResource::markCompletedAction(),
             EditAction::make()

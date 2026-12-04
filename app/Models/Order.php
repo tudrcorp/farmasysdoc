@@ -69,6 +69,7 @@ class Order extends Model
         'order_number',
         'client_id',
         'branch_id',
+        'fulfillment_channel',
         'partner_company_id',
         'partner_company_code',
         'partner_prices_by_cost_profit',
@@ -174,6 +175,16 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    /**
+     * Traslados que surten este pedido (solo pedidos de reposición de MENE GRANDE).
+     *
+     * @return HasMany<ProductTransfer, $this>
+     */
+    public function productTransfers(): HasMany
+    {
+        return $this->hasMany(ProductTransfer::class);
     }
 
     /**

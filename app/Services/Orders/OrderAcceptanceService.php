@@ -16,6 +16,7 @@ use App\Services\Dolar\DolarApiDolaresService;
 use App\Services\Inventory\FefoLotSaleDispatchService;
 use App\Support\Finance\BcvRate;
 use App\Support\Inventory\LasDeliciasBranch;
+use App\Support\Orders\MeneGrandeOrderFlow;
 use App\Support\Orders\OrderTotalsCalculator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -43,6 +44,12 @@ final class OrderAcceptanceService
 
         return DB::transaction(function () use ($order, $decisions, $actor, $rate): OrderAcceptance {
             $locked = Order::query()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
+
+            if (MeneGrandeOrderFlow::isMeneGrandeOrder($locked)) {
+                throw ValidationException::withMessages([
+                    'order' => 'Este pedido es una reposición para MENE GRANDE: se surte con «Crear traslado a MENE GRANDE» desde su orden de servicio.',
+                ]);
+            }
 
             if ($locked->acceptance()->exists()) {
                 throw ValidationException::withMessages([
@@ -233,6 +240,13 @@ final class OrderAcceptanceService
     {
         return DB::transaction(function () use ($order, $actor): OrderAcceptance {
             $locked = Order::query()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
+
+            if (MeneGrandeOrderFlow::isMeneGrandeOrder($locked)) {
+                throw ValidationException::withMessages([
+                    'order' => 'Este pedido es una reposición para MENE GRANDE: se surte con un traslado, no con envío.',
+                ]);
+            }
+
             $acceptance = OrderAcceptance::query()
                 ->where('order_id', $locked->getKey())
                 ->lockForUpdate()

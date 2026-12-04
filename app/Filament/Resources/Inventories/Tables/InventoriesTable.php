@@ -10,6 +10,7 @@ use App\Models\Inventory;
 use App\Models\User;
 use App\Support\Filament\BranchAuthScope;
 use App\Support\Inventory\InventoryQuantityFormat;
+use App\Support\Inventory\InventoryStockHealth;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -367,26 +368,12 @@ class InventoriesTable
 
     private static function stockHealthLabel(Inventory $record): string
     {
-        $threshold = (float) ($record->reorder_point ?? $record->minimum_stock ?? 0);
-        $quantity = (float) $record->quantity;
-
-        if ($threshold > 0 && $quantity <= $threshold) {
-            return 'Bajo stock';
-        }
-
-        return 'Estable';
+        return InventoryStockHealth::label($record);
     }
 
     private static function stockHealthColor(Inventory $record): string
     {
-        $threshold = (float) ($record->reorder_point ?? $record->minimum_stock ?? 0);
-        $quantity = (float) $record->quantity;
-
-        if ($threshold > 0 && $quantity <= $threshold) {
-            return 'danger';
-        }
-
-        return 'success';
+        return InventoryStockHealth::color($record);
     }
 
     private static function formatProductMeta(Inventory $record): string

@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ProductTransfers\Tables;
 use App\Enums\ProductTransferStatus;
 use App\Filament\Resources\ProductTransfers\ProductTransferResource;
 use App\Models\ProductTransfer;
+use App\Models\ProductTransferDocument;
 use App\Models\User;
 use App\Support\Filament\BranchAuthScope;
 use Filament\Actions\ActionGroup;
@@ -29,6 +30,7 @@ class ProductTransfersTable
                 'fromBranch',
                 'toBranch',
                 'deliveryUser',
+                'documents' => fn ($documents) => $documents->where('status', ProductTransferDocument::STATUS_ACTIVE),
             ]))
             ->columns([
                 TextColumn::make('code')
@@ -224,6 +226,8 @@ class ProductTransfersTable
                     ProductTransferResource::takeTransferAction(),
                     ProductTransferResource::markCompletedAction(),
                     ProductTransferResource::adminChangeStatusAction(),
+                    ProductTransferResource::documentAction(ProductTransferDocument::TYPE_DELIVERY),
+                    ProductTransferResource::documentAction(ProductTransferDocument::TYPE_RECEIPT),
                     EditAction::make()
                         ->label('Editar')
                         ->icon(Heroicon::PencilSquare)

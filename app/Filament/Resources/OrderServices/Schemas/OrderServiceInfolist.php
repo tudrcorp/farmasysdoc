@@ -8,7 +8,9 @@ use App\Filament\Resources\PartnerCompanies\PartnerCompanyResource;
 use App\Models\Order;
 use App\Models\OrderPartnerReceipt;
 use App\Models\OrderService;
+use App\Support\Orders\MeneGrandeOrderFlow;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
@@ -106,6 +108,20 @@ class OrderServiceInfolist
                                     ->icon(Heroicon::Link)
                                     ->iconColor('gray'),
                             ]),
+                    ])
+                    ->columns(1)
+                    ->columnSpanFull(),
+
+                Section::make('Productos solicitados')
+                    ->description(fn (OrderService $record): string => $record->order instanceof Order && MeneGrandeOrderFlow::currentTransfer($record->order) !== null
+                        ? 'Lo que pidió IntegraCorp y lo que lleva el traslado a MENE GRANDE.'
+                        : 'Lo que pidió IntegraCorp y lo disponible hoy en Las Delicias. Al crear el traslado solo viaja lo disponible.')
+                    ->icon(Heroicon::ShoppingCart)
+                    ->visible(fn (OrderService $record): bool => MeneGrandeOrderFlow::isMeneGrandeOrder($record->order))
+                    ->schema([
+                        ViewEntry::make('mene_grande_items')
+                            ->hiddenLabel()
+                            ->view('filament.order-services.mene-grande-items'),
                     ])
                     ->columns(1)
                     ->columnSpanFull(),

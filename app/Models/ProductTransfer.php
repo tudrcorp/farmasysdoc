@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\ProductTransferStatus;
+use App\Support\Orders\MeneGrandeOrderFlow;
+use App\Support\Orders\MeneGrandeTransferDocuments;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -32,6 +34,15 @@ class ProductTransfer extends Model
         'delivery_notes',
         'delivery_user_id',
         'in_progress_at',
+        'order_id',
+        'partner_review_status',
+        'partner_review_note',
+        'partner_review_fingerprint',
+        'partner_reviewed_at',
+        'partner_reviewed_by',
+        'partner_approved_at',
+        'partner_approved_by',
+        'partner_approved_fingerprint',
     ];
 
     /**
@@ -44,6 +55,8 @@ class ProductTransfer extends Model
             'total_transfer_cost' => 'decimal:2',
             'completed_at' => 'datetime',
             'in_progress_at' => 'datetime',
+            'partner_reviewed_at' => 'datetime',
+            'partner_approved_at' => 'datetime',
         ];
     }
 
@@ -65,6 +78,41 @@ class ProductTransfer extends Model
     public static function automaticSaleTransferCodeForId(int $id): string
     {
         return 'TV-'.date('y').'000'.$id;
+    }
+
+    protected static function booted(): void
+    {
+        static::updated(function (ProductTransfer $transfer): void {
+            if ($transfer->order_id !== null && $transfer->wasChanged('status')) {
+                MeneGrandeOrderFlow::syncOrderStatus($transfer);
+
+                $previous = $transfer->getOriginal('status');
+                MeneGrandeTransferDocuments::onStatusChanged(
+                    $transfer,
+                    $previous instanceof ProductTransferStatus ? $previous : ProductTransferStatus::tryFrom((string) $previous),
+                );
+            }
+        });
+    }
+
+    /**
+     * Pedido de IntegraCorp (MENE GRANDE) que surte este traslado.
+     *
+     * @return BelongsTo<Order, $this>
+     */
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class);
+    }
+
+    /**
+     * Notas de entrega y de recibido (traslados de pedidos de MENE GRANDE).
+     *
+     * @return HasMany<ProductTransferDocument, $this>
+     */
+    public function documents(): HasMany
+    {
+        return $this->hasMany(ProductTransferDocument::class);
     }
 
     /**

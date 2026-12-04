@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\ApiClients\Schemas;
 
+use App\Enums\ApiClientAbility;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
@@ -65,6 +67,21 @@ class ApiClientForm
                                 .'</div>'
                             ))
                             ->visibleOn('edit'),
+                    ])
+                    ->columns(1)
+                    ->columnSpanFull(),
+
+                Section::make('Permisos especiales')
+                    ->description('Endpoints que solo responden a los clientes que tengan el permiso marcado. Los endpoints generales (pedidos, inventario por sucursal, etc.) no cambian.')
+                    ->icon(Heroicon::LockClosed)
+                    ->schema([
+                        CheckboxList::make('abilities')
+                            ->label('Permisos')
+                            ->options(ApiClientAbility::options())
+                            ->in(array_keys(ApiClientAbility::options()))
+                            ->helperText('Marca solo lo que este cliente necesita.')
+                            ->bulkToggleable(false)
+                            ->columns(1),
                     ])
                     ->columns(1)
                     ->columnSpanFull(),

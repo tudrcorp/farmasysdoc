@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuthenticateApiClient;
+use App\Http\Middleware\EnsureApiClientAbility;
 use App\Http\Middleware\AuthenticateFiscalAgent;
 use App\Http\Middleware\AuthenticateWhatsappAgent;
 use App\Http\Middleware\ConditionalConvertEmptyStringsToNull;
@@ -98,6 +99,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'api.client' => AuthenticateApiClient::class,
+            'api.ability' => EnsureApiClientAbility::class,
             'fiscal.agent' => AuthenticateFiscalAgent::class,
             'whatsapp.agent' => AuthenticateWhatsappAgent::class,
             'local' => EnsureLocalEnvironment::class,

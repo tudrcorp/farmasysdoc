@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ApiClients\Schemas;
 
+use App\Enums\ApiClientAbility;
 use App\Filament\Resources\ApiClients\Pages\ViewApiClient;
 use App\Models\ApiClient;
 use Filament\Infolists\Components\IconEntry;
@@ -101,6 +102,15 @@ class ApiClientInfolist
                                 return implode(', ', $state);
                             })
                             ->icon(Heroicon::ShieldCheck),
+                        TextEntry::make('abilities')
+                            ->label('Permisos especiales')
+                            ->placeholder('Ninguno')
+                            ->state(fn (ApiClient $record): array => array_values(array_map(
+                                fn (string $ability): string => ApiClientAbility::tryLabel($ability),
+                                is_array($record->abilities) ? $record->abilities : [],
+                            )))
+                            ->badge()
+                            ->color('warning'),
                         TextEntry::make('last_used_at')
                             ->label('Último uso')
                             ->dateTime('d/m/Y H:i')

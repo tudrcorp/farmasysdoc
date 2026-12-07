@@ -14,7 +14,7 @@ final class NotifyAdministratorsOnManagerTransferRequested
         private readonly UltramsgWhatsAppClient $ultramsgWhatsAppClient
     ) {}
 
-    public function notify(ProductTransfer $transfer, ?User $actor): void
+    public function notify(ProductTransfer $transfer, ?User $actor, ?string $requestedBy = null): void
     {
         if (! $this->ultramsgWhatsAppClient->isEnabled()) {
             Log::notice('UltraMsg deshabilitado: no se envía WhatsApp de traslado', [
@@ -42,7 +42,7 @@ final class NotifyAdministratorsOnManagerTransferRequested
             'toBranch',
         ]);
 
-        $message = $this->buildMessage($transfer, $actor);
+        $message = $this->buildMessage($transfer, $actor, $requestedBy);
 
         foreach ($phones as $phone) {
             $this->ultramsgWhatsAppClient->sendTextMessage($phone, $message);
@@ -75,8 +75,12 @@ final class NotifyAdministratorsOnManagerTransferRequested
         return array_values(array_unique([...$adminPhones, ...$fallbackPhones]));
     }
 
-    private function buildMessage(ProductTransfer $transfer, ?User $actor): string
+    private function buildMessage(ProductTransfer $transfer, ?User $actor, ?string $requestedBy = null): string
     {
+        if (filled($requestedBy)) {
+            $actor = null;
+        }
+
         $creator = $actor instanceof User
             ? (filled($actor->name) ? (string) $actor->name : (string) ($actor->email ?? 'Usuario'))
             : 'Usuario';
@@ -102,7 +106,9 @@ final class NotifyAdministratorsOnManagerTransferRequested
 
         return implode("\n", [
             'ALERTA DE TRASLADO - APROBACION ADMINISTRATIVA',
-            "{$creatorRole} {$creator} acaba de registrar un traslado.",
+            filled($requestedBy)
+                ? 'IntegraCorp ('.$requestedBy.') solicito un traslado entre sucursales. Apruebelo en Traslados.'
+                : "{$creatorRole} {$creator} acaba de registrar un traslado.",
             '',
             'Detalle del traslado:',
             "Codigo: {$transfer->code}",

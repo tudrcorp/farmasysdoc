@@ -67,6 +67,27 @@ class ProductTransferInfolist
                                     ->visible(fn (ProductTransfer $record): bool => ProductTransferStatus::isCompletedValue($record->status)),
                             ]),
                     ]),
+                Section::make('Traslado solicitado desde IntegraCorp')
+                    ->icon(Heroicon::BuildingOffice2)
+                    ->description('Un analista de IntegraCorp pidió mover este inventario entre sucursales TDG. Para aprobarlo, páselo a «En proceso» y luego a «Completado» (ahí se mueve el inventario). Para rechazarlo, cámbielo a «Cancelado». IntegraCorp ve el estado automáticamente.')
+                    ->visible(fn (ProductTransfer $record): bool => $record->isIntegraCorpBranchTransfer())
+                    ->schema([
+                        Grid::make(['default' => 1, 'sm' => 2])
+                            ->schema([
+                                TextEntry::make('external_reference')
+                                    ->label('Número en IntegraCorp')
+                                    ->copyable()
+                                    ->icon(Heroicon::Hashtag),
+                                TextEntry::make('external_requested_by')
+                                    ->label('Solicitado por')
+                                    ->placeholder('—')
+                                    ->icon(Heroicon::UserCircle),
+                                TextEntry::make('delivery_notes')
+                                    ->label('Detalle')
+                                    ->placeholder('—')
+                                    ->columnSpanFull(),
+                            ]),
+                    ]),
                 Section::make('Pedido de medicamentos de IntegraCorp')
                     ->icon(Heroicon::BuildingStorefront)
                     ->description('Este traslado surte un pedido de reposición. Lo completa IntegraCorp cuando aprueba lo recibido; si reporta una diferencia, vuelva el traslado a «Pendiente», corrija las líneas y póngalo otra vez «En proceso»: se emite una nueva nota de entrega y IntegraCorp lo vuelve a validar.')

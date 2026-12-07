@@ -113,6 +113,18 @@ class ProductTransfersTable
                     ->sortable()
                     ->icon(Heroicon::ArrowsRightLeft)
                     ->iconColor('gray'),
+                TextColumn::make('external_reference')
+                    ->label('Solicitud IntegraCorp')
+                    ->badge()
+                    ->color('info')
+                    ->icon(Heroicon::BuildingOffice2)
+                    ->description(fn (ProductTransfer $record): ?string => filled($record->external_requested_by)
+                        ? 'Por '.$record->external_requested_by
+                        : null)
+                    ->tooltip('Traslado entre sucursales TDG solicitado desde IntegraCorp: apruébelo con el flujo normal (En proceso → Completado) o cancélelo.')
+                    ->searchable()
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('created_by')
                     ->label('Creado por')
                     ->searchable()

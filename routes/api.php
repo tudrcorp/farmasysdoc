@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\Delivery\DeliveryTransferNavigationController;
 use App\Http\Controllers\Api\Delivery\DeliveryTransferTakeController;
 use App\Http\Controllers\Api\ExternalApiStatusController;
 use App\Http\Controllers\Api\ExternalBranchesController;
+use App\Http\Controllers\Api\ExternalBranchTransferController;
 use App\Http\Controllers\Api\ExternalBranchInventoryController;
 use App\Http\Controllers\Api\ExternalInventoryController;
 use App\Http\Controllers\Api\ExternalMeneGrandeCatalogController;
@@ -90,7 +91,7 @@ Route::prefix('external')
         Route::get('/inventory/las-delicias', ExternalPrincipalInventoryController::class)
             ->name('api.external.inventory.las-delicias');
         Route::get('/visible-branches', ExternalVisibleBranchesController::class)
-            ->middleware(['api.ability:inventario-mene-grande,pedidos-mene-grande', 'throttle:60,1'])
+            ->middleware(['api.ability:inventario-mene-grande,pedidos-mene-grande,traslados-sucursales-tdg', 'throttle:60,1'])
             ->name('api.external.visible-branches');
         Route::get('/inventory/mene-grande', ExternalMeneGrandeInventoryController::class)
             ->middleware(['api.ability:inventario-mene-grande', 'throttle:30,1'])
@@ -112,6 +113,15 @@ Route::prefix('external')
                 Route::post('/orders/{order}/difference', [ExternalMeneGrandeOrderController::class, 'difference'])
                     ->where('order', 'MG-[A-Z0-9-]{6,40}')
                     ->name('api.external.mene-grande.orders.difference');
+            });
+        Route::prefix('branch-transfers')
+            ->middleware(['api.ability:traslados-sucursales-tdg', 'throttle:60,1'])
+            ->group(function (): void {
+                Route::post('/', [ExternalBranchTransferController::class, 'store'])
+                    ->name('api.external.branch-transfers.store');
+                Route::get('/{transfer}', [ExternalBranchTransferController::class, 'show'])
+                    ->where('transfer', 'TS-[A-Z0-9-]{6,40}')
+                    ->name('api.external.branch-transfers.show');
             });
         Route::get('/orders/{order}/nota-de-entrega', ExternalOrderAcceptanceNoteController::class)
             ->where('order', '[A-Za-z0-9][A-Za-z0-9._-]{0,254}')

@@ -12,7 +12,8 @@ use Illuminate\Http\Request;
 
 /**
  * Sucursales que esta clave del API puede ver (las marca el administrador en la clave), con lo que
- * puede hacer en cada una: ver su inventario (Inventario TDG) y pedirle reposición (Pedido de Medicamentos).
+ * puede hacer en cada una: ver su inventario (Inventario TDG), pedirle reposición (Pedido de Medicamentos)
+ * y trasladar entre ellas (traslados entre sucursales TDG).
  */
 class ExternalVisibleBranchesController extends Controller
 {
@@ -27,6 +28,7 @@ class ExternalVisibleBranchesController extends Controller
         $origin = LasDeliciasBranch::resolve();
         $inventory = $client->hasAbility(ApiClientAbility::MeneGrandeInventory);
         $orders = $client->hasAbility(ApiClientAbility::MeneGrandeOrders);
+        $transfers = $client->hasAbility(ApiClientAbility::BranchTransfers);
 
         $data = ApiClientBranches::visible($client)
             ->map(fn (Branch $branch): array => [
@@ -37,6 +39,7 @@ class ExternalVisibleBranchesController extends Controller
                 'state' => $branch->state,
                 'inventory' => $inventory,
                 'orders' => $orders && ($origin === null || (int) $origin->getKey() !== (int) $branch->getKey()),
+                'transfers' => $transfers,
             ])
             ->values()
             ->all();

@@ -35,6 +35,8 @@ class ProductTransfer extends Model
         'delivery_user_id',
         'in_progress_at',
         'order_id',
+        'external_reference',
+        'external_requested_by',
         'partner_review_status',
         'partner_review_note',
         'partner_review_fingerprint',
@@ -78,6 +80,15 @@ class ProductTransfer extends Model
     public static function automaticSaleTransferCodeForId(int $id): string
     {
         return 'TV-'.date('y').'000'.$id;
+    }
+
+    /**
+     * Traslado entre sucursales TDG solicitado desde IntegraCorp (no surte un pedido: lo aprueba
+     * Farmadoc con el flujo normal).
+     */
+    public function isIntegraCorpBranchTransfer(): bool
+    {
+        return filled($this->external_reference) && $this->order_id === null;
     }
 
     protected static function booted(): void

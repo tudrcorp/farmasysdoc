@@ -14,12 +14,14 @@ enum ApiClientAbility: string
 
     case MeneGrandeInventory = 'inventario-mene-grande';
     case MeneGrandeOrders = 'pedidos-mene-grande';
+    case BranchTransfers = 'traslados-sucursales-tdg';
 
     public function label(): string
     {
         return match ($this) {
             self::MeneGrandeInventory => 'Inventario TDG (existencias de las sucursales visibles)',
             self::MeneGrandeOrders => 'Pedido de Medicamentos (catálogo, pedidos y aprobación de traslados a las sucursales visibles)',
+            self::BranchTransfers => 'Traslados entre sucursales visibles (solicitarlos; los aprueba Farmadoc con el flujo normal)',
         };
     }
 }

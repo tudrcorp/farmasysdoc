@@ -15,6 +15,7 @@ enum ApiClientAbility: string
     case MeneGrandeInventory = 'inventario-mene-grande';
     case MeneGrandeOrders = 'pedidos-mene-grande';
     case BranchTransfers = 'traslados-sucursales-tdg';
+    case BranchDispatches = 'despachos-telemedicina';
 
     public function label(): string
     {
@@ -22,6 +23,7 @@ enum ApiClientAbility: string
             self::MeneGrandeInventory => 'Inventario TDG (existencias de las sucursales visibles)',
             self::MeneGrandeOrders => 'Pedido de Medicamentos (catálogo, pedidos y aprobación de traslados a las sucursales visibles)',
             self::BranchTransfers => 'Traslados entre sucursales visibles (solicitarlos; los aprueba Farmadoc con el flujo normal)',
+            self::BranchDispatches => 'Despachos y fallas de telemedicina (descontar de las sucursales visibles lo que IntegraCorp entrega al paciente y registrar sus fallas de existencia)',
         };
     }
 }

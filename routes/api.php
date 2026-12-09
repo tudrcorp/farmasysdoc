@@ -12,6 +12,8 @@ use App\Http\Controllers\Api\Delivery\DeliveryTransferNavigationController;
 use App\Http\Controllers\Api\Delivery\DeliveryTransferTakeController;
 use App\Http\Controllers\Api\ExternalApiStatusController;
 use App\Http\Controllers\Api\ExternalBranchesController;
+use App\Http\Controllers\Api\ExternalBranchDispatchController;
+use App\Http\Controllers\Api\ExternalStockFailureController;
 use App\Http\Controllers\Api\ExternalBranchTransferController;
 use App\Http\Controllers\Api\ExternalBranchInventoryController;
 use App\Http\Controllers\Api\ExternalInventoryController;
@@ -113,6 +115,21 @@ Route::prefix('external')
                 Route::post('/orders/{order}/difference', [ExternalMeneGrandeOrderController::class, 'difference'])
                     ->where('order', 'MG-[A-Z0-9-]{6,40}')
                     ->name('api.external.mene-grande.orders.difference');
+            });
+        Route::prefix('branch-dispatches')
+            ->middleware(['api.ability:despachos-telemedicina', 'throttle:600,1'])
+            ->group(function (): void {
+                Route::post('/', [ExternalBranchDispatchController::class, 'store'])
+                    ->name('api.external.branch-dispatches.store');
+                Route::get('/{reference}', [ExternalBranchDispatchController::class, 'show'])
+                    ->where('reference', '[A-Z0-9][A-Z0-9-]{3,79}')
+                    ->name('api.external.branch-dispatches.show');
+            });
+        Route::prefix('stock-failures')
+            ->middleware(['api.ability:despachos-telemedicina', 'throttle:600,1'])
+            ->group(function (): void {
+                Route::post('/', [ExternalStockFailureController::class, 'store'])
+                    ->name('api.external.stock-failures.store');
             });
         Route::prefix('branch-transfers')
             ->middleware(['api.ability:traslados-sucursales-tdg', 'throttle:60,1'])

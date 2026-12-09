@@ -50,7 +50,7 @@ class ExternalMeneGrandeInventoryController extends Controller
             ])
             ->where('branch_id', $branch->id)
             ->with([
-                'product:id,name,barcode,is_active,product_category_id,applies_vat,sale_price,direct_price,cost_price,express_branch_prices',
+                'product:id,name,barcode,is_active,product_category_id,applies_vat,sale_price,direct_price,cost_price,express_branch_prices,active_ingredient',
                 'product.productCategory:id,name',
                 'productCategory:id,name',
             ])
@@ -82,9 +82,12 @@ class ExternalMeneGrandeInventoryController extends Controller
     private function row(Inventory $inventory, int $branchId): array
     {
         $product = $inventory->product;
-        $ingredients = is_array($inventory->active_ingredient)
-            ? array_values(array_filter($inventory->active_ingredient, fn (mixed $value): bool => is_string($value) && trim($value) !== ''))
-            : [];
+        $ingredients = $this->ingredients($inventory->active_ingredient);
+
+        // La ficha de inventario de la sucursal suele venir vacía: el principio activo vive en el producto.
+        if ($ingredients === [] && $product !== null) {
+            $ingredients = $this->ingredients($product->active_ingredient);
+        }
 
         return [
             'inventory_id' => $inventory->id,
@@ -190,5 +193,25 @@ class ExternalMeneGrandeInventoryController extends Controller
         return response()
             ->json($payload, $status, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function ingredients(mixed $value): array
+    {
+        if (is_string($value)) {
+            $decoded = json_decode($value, true);
+            $value = is_array($decoded) ? $decoded : [$value];
+        }
+
+        if (! is_array($value)) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(
+            array_map(fn (mixed $item): string => is_string($item) ? trim($item) : '', $value),
+            fn (string $item): bool => $item !== '',
+        )));
     }
 }

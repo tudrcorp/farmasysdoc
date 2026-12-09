@@ -39,7 +39,18 @@ class InventoryStockFailuresTable
                     ->sinceTooltip()
                     ->icon(Heroicon::Clock)
                     ->iconColor('gray')
-                    ->description(fn (InventoryStockFailure $record): string => 'Cajero: '.($record->user?->name ?? '—')),
+                    ->description(fn (InventoryStockFailure $record): string => $record->isFromTelemedicine()
+                        ? 'Registró: '.($record->reported_by ?: 'IntegraCorp')
+                        : 'Cajero: '.($record->user?->name ?? '—')),
+                TextColumn::make('origin')
+                    ->label('Origen')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => InventoryStockFailure::originLabel($state))
+                    ->color(fn (?string $state): string => $state === InventoryStockFailure::ORIGIN_TELEMEDICINE ? 'warning' : 'gray')
+                    ->description(fn (InventoryStockFailure $record): ?string => $record->isFromTelemedicine()
+                        ? InventoryStockFailure::stageLabel($record->stage).' · '.InventoryStockFailure::reasonLabel($record->reason)
+                        : null)
+                    ->sortable(),
                 TextColumn::make('branch.name')
                     ->label('Sucursal')
                     ->icon(Heroicon::BuildingStorefront)
@@ -81,10 +92,29 @@ class InventoryStockFailuresTable
                     ->color('danger')
                     ->icon(Heroicon::ExclamationTriangle)
                     ->sortable()
-                    ->tooltip('Existencia en sucursal al momento del intento en caja'),
+                    ->description(fn (InventoryStockFailure $record): ?string => $record->requested_quantity !== null
+                        ? 'Indicada: '.InventoryQuantityFormat::display($record->requested_quantity)
+                        : null)
+                    ->tooltip('Existencia en la sucursal al momento de la falla'),
+                TextColumn::make('patient_name')
+                    ->label('Paciente / caso')
+                    ->description(fn (InventoryStockFailure $record): ?string => collect([$record->patient_identification, $record->case_code ? 'Caso '.$record->case_code : null, $record->service_order ? 'Orden '.$record->service_order : null])->filter()->implode(' · ') ?: null)
+                    ->searchable(['patient_name', 'patient_identification', 'case_code', 'service_order'])
+                    ->placeholder('—')
+                    ->wrap()
+                    ->toggleable(),
+                TextColumn::make('review_status')
+                    ->label('Revisión')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => $state === InventoryStockFailure::REVIEW_DONE ? 'Revisada' : ($state === InventoryStockFailure::REVIEW_PENDING ? 'Pendiente' : '—'))
+                    ->color(fn (?string $state): string => $state === InventoryStockFailure::REVIEW_DONE ? 'success' : 'warning')
+                    ->description(fn (InventoryStockFailure $record): ?string => $record->reviewed_by)
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('user.name')
                     ->label('Usuario')
-                    ->description(fn (InventoryStockFailure $record): string => (string) ($record->user?->email ?? '—'))
+                    ->placeholder('—')
+                    ->description(fn (InventoryStockFailure $record): string => (string) ($record->user?->email ?? ($record->isFromTelemedicine() ? 'IntegraCorp' : '—')))
                     ->searchable()
                     ->sortable()
                     ->icon(Heroicon::UserCircle)
@@ -99,11 +129,17 @@ class InventoryStockFailuresTable
             ->filtersFormColumns(2)
             ->filtersLayout(FiltersLayout::AboveContentCollapsible)
             ->emptyStateHeading('Sin fallas de existencia')
-            ->emptyStateDescription('Cuando un cajero intente agregar un producto con existencia 0 en la caja registradora, el evento aparecerá aquí.')
+            ->emptyStateDescription('Aquí aparecen los intentos de venta con existencia 0 en caja y las fallas de telemedicina que informa IntegraCorp.')
             ->emptyStateIcon(Heroicon::ExclamationTriangle)
             ->recordUrl(fn (InventoryStockFailure $record): string => InventoryStockFailureResource::getUrl('view', ['record' => $record], isAbsolute: false))
             ->recordAction('view')
             ->filters([
+                SelectFilter::make('origin')
+                    ->label('Origen')
+                    ->options([
+                        InventoryStockFailure::ORIGIN_POS => 'Caja',
+                        InventoryStockFailure::ORIGIN_TELEMEDICINE => 'Telemedicina (IntegraCorp)',
+                    ]),
                 SelectFilter::make('branch_id')
                     ->label('Sucursal')
                     ->relationship(

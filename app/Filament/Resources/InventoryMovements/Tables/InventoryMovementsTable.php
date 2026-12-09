@@ -84,6 +84,14 @@ class InventoryMovementsTable
                     ->placeholder('—')
                     ->color(fn (InventoryMovement $record): string => self::expiryColor($record))
                     ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('notes')
+                    ->label('Referencia / nota')
+                    ->searchable()
+                    ->wrap()
+                    ->lineClamp(2)
+                    ->tooltip(fn (InventoryMovement $record): ?string => filled($record->notes) ? (string) $record->notes : null)
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('reference_type')
                     ->label('Ref. tipo')
                     ->searchable()

@@ -6,6 +6,7 @@ use App\Enums\WhatsappMessageAuthor;
 use App\Models\WhatsappContact;
 use App\Models\WhatsappMessage;
 use finfo;
+use Illuminate\Support\Collection;
 
 /**
  * Envío y descarga por Evolution API con la instancia configurada en «Asistente WhatsApp».
@@ -51,7 +52,8 @@ final class EvolutionWhatsappGateway implements WhatsappGateway
     public function sendTyping(string $phone, int $seconds): void
     {
         $api = EvolutionApi::fromSettings();
-        $number = $this->recipient($phone);
+        $contact = $this->contactFor($phone);
+        $number = $contact instanceof WhatsappContact ? $this->chatJidFor($contact) : $this->recipient($phone);
 
         if (! $api->isConfigured() || $number === null || $seconds <= 0) {
             return;
@@ -76,23 +78,65 @@ final class EvolutionWhatsappGateway implements WhatsappGateway
             return false;
         }
 
-        $remoteJid = filled($contact->chat_jid) ? (string) $contact->chat_jid : $contact->phone.'@s.whatsapp.net';
+        $messages = $this->latestCustomerMessages($contact, self::READ_RECEIPT_MESSAGES);
 
-        $ids = WhatsappMessage::query()
+        if ($messages->isEmpty()) {
+            return false;
+        }
+
+        $fallbackJid = $this->chatJidFor($contact, $messages);
+
+        return $api->post($api->instancePath('chat/markMessageAsRead'), [
+            'readMessages' => $messages->map(fn (WhatsappMessage $message): array => [
+                'remoteJid' => self::remoteJidOf($message) ?? $fallbackJid,
+                'fromMe' => false,
+                'id' => (string) $message->provider_message_id,
+            ])->values()->all(),
+        ], 8)['ok'];
+    }
+
+    /**
+     * Chat por el que escribe el cliente. WhatsApp puede llevar la conversación por un chat privado (…@lid)
+     * aunque se conozca el número: «escribiendo…» y los vistos solo aparecen si se mandan a ese chat.
+     * Orden: el chat del último mensaje del cliente, el chat privado guardado y, por último, el número.
+     *
+     * @param  Collection<int, WhatsappMessage>|null  $messages
+     */
+    private function chatJidFor(WhatsappContact $contact, ?Collection $messages = null): string
+    {
+        foreach ($messages ?? $this->latestCustomerMessages($contact, 5) as $message) {
+            $jid = self::remoteJidOf($message);
+
+            if ($jid !== null) {
+                return $jid;
+            }
+        }
+
+        return filled($contact->chat_jid) ? (string) $contact->chat_jid : $contact->phone.'@s.whatsapp.net';
+    }
+
+    /**
+     * @return Collection<int, WhatsappMessage>
+     */
+    private function latestCustomerMessages(WhatsappContact $contact, int $limit): Collection
+    {
+        return WhatsappMessage::query()
             ->whereHas('conversation', fn ($query) => $query->where('whatsapp_contact_id', $contact->getKey()))
             ->where('author', WhatsappMessageAuthor::Customer)
             ->whereNotNull('provider_message_id')
             ->latest('id')
-            ->limit(self::READ_RECEIPT_MESSAGES)
-            ->pluck('provider_message_id');
+            ->limit($limit)
+            ->get(['id', 'provider_message_id', 'meta']);
+    }
 
-        if ($ids->isEmpty()) {
-            return false;
-        }
+    /**
+     * Chat de WhatsApp de donde llegó el mensaje (lo guarda {@see EvolutionInboundMessage}).
+     */
+    private static function remoteJidOf(WhatsappMessage $message): ?string
+    {
+        $jid = is_array($message->meta) ? ($message->meta['remote_jid'] ?? $message->meta['evolution_media']['key']['remoteJid'] ?? null) : null;
 
-        return $api->post($api->instancePath('chat/markMessageAsRead'), [
-            'readMessages' => $ids->map(fn (string $id): array => ['remoteJid' => $remoteJid, 'fromMe' => false, 'id' => $id])->values()->all(),
-        ], 8)['ok'];
+        return is_string($jid) && preg_match('/^[0-9]{5,20}@(lid|s\.whatsapp\.net)$/', $jid) === 1 ? $jid : null;
     }
 
     /**

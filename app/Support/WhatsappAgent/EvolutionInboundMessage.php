@@ -218,6 +218,7 @@ final class EvolutionInboundMessage
             meta: array_filter([
                 'provider' => 'evolution',
                 'provider_type' => $kind,
+                'remote_jid' => mb_substr($remoteJid, 0, 100),
                 'file_name' => $type === WhatsappMessageType::Document ? self::clean($part['fileName'] ?? $part['title'] ?? null) : null,
                 'media_mime' => $type->hasMedia() ? self::clean($part['mimetype'] ?? null) : null,
                 'evolution_media' => $type->hasMedia() ? self::mediaReference($key, $remoteJid, $kind, $part) : null,

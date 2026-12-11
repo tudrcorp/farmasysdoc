@@ -27,10 +27,12 @@ use App\Http\Controllers\Api\ExternalOrderStatusController;
 use App\Http\Controllers\Api\ExternalPrincipalInventoryController;
 use App\Http\Controllers\Api\ExternalServiceOrderController;
 use App\Http\Controllers\Api\FiscalAgent\FiscalAgentController;
+use App\Http\Controllers\Api\WhatsappAgent\EvolutionWebhookController;
 use App\Http\Controllers\Api\WhatsappAgent\UltramsgWebhookController;
 use App\Http\Controllers\Api\WhatsappAgent\WhatsappAgentCartController;
 use App\Http\Controllers\Api\WhatsappAgent\WhatsappAgentConversationController;
 use App\Http\Controllers\Api\WhatsappAgent\WhatsappAgentMessageController;
+use App\Http\Controllers\Api\WhatsappAgent\WhatsappAgentPagoMovilController;
 use App\Http\Controllers\Api\WhatsappAgent\WhatsappAgentPrescriptionController;
 use App\Http\Controllers\Api\WhatsappAgent\WhatsappAgentProductController;
 use Illuminate\Support\Facades\Route;
@@ -172,6 +174,11 @@ Route::post('webhooks/whatsapp/ultramsg/{secret}', UltramsgWebhookController::cl
     ->middleware('throttle:600,1')
     ->name('api.whatsapp.ultramsg.webhook');
 
+Route::post('webhooks/whatsapp/evolution/{secret}', EvolutionWebhookController::class)
+    ->where('secret', '[A-Za-z0-9]+')
+    ->middleware('throttle:600,1')
+    ->name('api.whatsapp.evolution.webhook');
+
 Route::prefix('whatsapp-agent/v1')
     ->middleware('whatsapp.agent')
     ->group(function (): void {
@@ -185,6 +192,11 @@ Route::prefix('whatsapp-agent/v1')
             ->name('api.whatsapp-agent.conversations.customer');
         Route::post('/conversations/{conversation}/confirm-order', [WhatsappAgentConversationController::class, 'confirmOrder'])
             ->name('api.whatsapp-agent.conversations.confirm-order');
+        Route::post('/conversations/{conversation}/pago-movil/quote', [WhatsappAgentPagoMovilController::class, 'quote'])
+            ->name('api.whatsapp-agent.conversations.pago-movil.quote');
+        Route::post('/conversations/{conversation}/pago-movil/conciliate', [WhatsappAgentPagoMovilController::class, 'conciliate'])
+            ->middleware('throttle:20,1')
+            ->name('api.whatsapp-agent.conversations.pago-movil.conciliate');
         Route::post('/conversations/{conversation}/escalate', [WhatsappAgentConversationController::class, 'escalate'])
             ->name('api.whatsapp-agent.conversations.escalate');
         Route::post('/conversations/{conversation}/items', [WhatsappAgentCartController::class, 'store'])

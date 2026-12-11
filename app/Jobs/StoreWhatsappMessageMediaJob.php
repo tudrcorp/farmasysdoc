@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\WhatsappMessage;
+use App\Services\WhatsappAgent\WhatsappPagoMovilPayerPhone;
 use App\Services\WhatsappAgent\WhatsappMediaReader;
 use App\Services\WhatsappAgent\WhatsappMediaStorer;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -42,6 +43,12 @@ class StoreWhatsappMessageMediaJob implements ShouldQueue
 
         if ($conversation !== null && ! $conversation->isHandledByAgent()) {
             $reader->readPending($conversation);
+
+            $reading = $message->prescriptionReading()->first();
+
+            if ($reading !== null) {
+                app(WhatsappPagoMovilPayerPhone::class)->afterProof($conversation->refresh(), $reading);
+            }
         }
     }
 }

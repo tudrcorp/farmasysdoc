@@ -37,6 +37,7 @@ final class WhatsappAgentTurnDispatcher
         }
 
         $this->gateway->markChatRead((string) $conversation->contact?->phone);
+        $this->gateway->sendTyping((string) $conversation->contact?->phone, 25);
         $this->storePendingMedia($conversation);
         $this->mediaReader->readPending($conversation);
 

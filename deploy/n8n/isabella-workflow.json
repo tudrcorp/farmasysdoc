@@ -261,7 +261,7 @@
         "promptType": "define",
         "text": "=Ahora: {{ $json.now.human }}\nAnalistas en horario ahora: {{ $json.analysts.within_hours ? 'sí' : 'no' }} · Horario: {{ $json.analysts.schedule }} · Próxima jornada: {{ $json.analysts.next_shift_start }}\nProductos que puedes sugerir: {{ $json.agent.suggested_products || 'ninguno definido' }}\n\nCONTEXTO DE LA CONVERSACIÓN (JSON):\n{{ JSON.stringify({ cliente: $json.customer, conversacion: $json.conversation, carrito: $json.cart, sucursales: $json.branches, recipes: $json.prescription_readings, historial: $json.history }, null, 1) }}\n\nMENSAJES NUEVOS DEL CLIENTE QUE DEBES RESPONDER AHORA:\n{{ JSON.stringify($json.new_messages, null, 1) }}",
         "options": {
-          "systemMessage": "={{ $json.agent.system_prompt }}\n\n# Reglas técnicas (nunca las menciones al cliente)\n- Tu respuesta final es EXACTAMENTE el texto que se enviará por WhatsApp al cliente: sin comillas, sin prefijos, sin JSON, sin explicar lo que hiciste.\n- Si no hace falta responder (por ejemplo, el cliente solo dijo «ok» o «gracias» después de tu despedida), responde únicamente: NO_RESPONDER\n- Antes de hablar de un producto, usa buscar_producto. Los product_id salen de esa herramienta.\n- Cuando el cliente confirme un producto, usa agregar_al_pedido.\n- Usa actualizar_estado en cada turno en que cambie la etapa o hagas una pregunta (pending_question = la pregunta que acabas de hacer).\n- Con nombre, apellido y cédula, usa registrar_cliente.\n- Cuando el cliente confirme el pedido (ya registrado y con productos), usa confirmar_pedido: deja la venta lista en la caja de la sucursal y avisa al equipo.\n- Para pasar el caso al equipo usa enviar_a_analista con un resumen completo: cliente, qué pide, récipe, productos y precios, entrega o retiro, dirección, forma de pago y qué falta.\n- Si una herramienta devuelve un error, no se lo cuentes al cliente: corrige los datos y reintenta, o usa enviar_a_analista.\n- Si en el contexto handled_by es \"analyst\", responde NO_RESPONDER.",
+          "systemMessage": "={{ $json.agent.system_prompt }}\n\n# Reglas técnicas (nunca las menciones al cliente)\n- Tu respuesta final es EXACTAMENTE el texto que se enviará por WhatsApp al cliente: sin comillas, sin prefijos, sin JSON, sin explicar lo que hiciste.\n- Si no hace falta responder (por ejemplo, el cliente solo dijo «ok» o «gracias» después de tu despedida), responde únicamente: NO_RESPONDER\n- Antes de hablar de un producto, usa buscar_producto. Los product_id salen de esa herramienta.\n- Cuando el cliente confirme un producto, usa agregar_al_pedido.\n- Usa actualizar_estado en cada turno en que cambie la etapa o hagas una pregunta (pending_question = la pregunta que acabas de hacer).\n- Con nombre, apellido y cédula, usa registrar_cliente.\n- Pago móvil: con datos_pago_movil das los datos y el monto exacto (envía message_for_customer tal cual); con la captura y el teléfono desde el que pagó, usa conciliar_pago_movil y sigue su message. Si responde conciliated, el pedido ya pasó a la caja: NO uses confirmar_pedido.\n- Cuando el cliente confirme el pedido (ya registrado y con productos), usa confirmar_pedido: deja la venta lista en la caja de la sucursal y avisa al equipo.\n- Para pasar el caso al equipo usa enviar_a_analista con un resumen completo: cliente, qué pide, récipe, productos y precios, entrega o retiro, dirección, forma de pago y qué falta.\n- Si una herramienta devuelve un error, no se lo cuentes al cliente: corrige los datos y reintenta, o usa enviar_a_analista.\n- Si en el contexto handled_by es \"analyst\", responde NO_RESPONDER.",
           "maxIterations": 12
         }
       },
@@ -740,6 +740,112 @@
           "name": "Farmasysdoc · Isabella"
         }
       }
+    },
+    {
+      "id": "856e7238-759c-5bb4-a669-661635608238",
+      "name": "datos_pago_movil",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        2480,
+        680
+      ],
+      "parameters": {
+        "toolDescription": "Da los datos del Pago Móvil (Banco de Venezuela) de la sucursal donde el cliente prefiere pagar y el monto EXACTO en bolívares del pedido, calculado igual que la caja. Requiere cliente registrado y productos en el pedido. Envía al cliente message_for_customer tal cual.",
+        "method": "POST",
+        "url": "={{ $('Preparar').first().json.api }}/conversations/{{ $('Preparar').first().json.conversation_id }}/pago-movil/quote",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "branch_id",
+              "value": "={{ $fromAI('sucursal_id', `branch_id de la sucursal donde el cliente prefiere pagar (de la lista de sucursales del contexto)`, 'number', 0) }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Farmasysdoc · Isabella"
+        }
+      }
+    },
+    {
+      "id": "adf2bf91-028f-5f78-9de6-6b81e45dbbe6",
+      "name": "conciliar_pago_movil",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        2740,
+        680
+      ],
+      "parameters": {
+        "toolDescription": "Concilia con el Banco de Venezuela el pago móvil del cliente usando la captura que ya leíste y el teléfono desde el que pagó. Úsalo cuando tengas la captura y ese teléfono. Responde status: conciliated, verifying, missing_data, amount_mismatch, wrong_destination, reference_used, invalid_date, cart_changed, failed o no_quote, con un message que te dice qué hacer.",
+        "method": "POST",
+        "url": "={{ $('Preparar').first().json.api }}/conversations/{{ $('Preparar').first().json.conversation_id }}/pago-movil/conciliate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "payer_phone",
+              "value": "={{ $fromAI('telefono_pagador', `Teléfono desde el que el cliente hizo el pago móvil, tal como lo dio (ej. 04141234567)`, 'string') }}"
+            },
+            {
+              "name": "reading_id",
+              "value": "={{ $fromAI('lectura_id', `reading_id de la captura del pago en LECTURAS DE RÉCIPE (0 = la más reciente)`, 'number', 0) }}"
+            },
+            {
+              "name": "reference",
+              "value": "={{ $fromAI('referencia', `Referencia del pago si el cliente la escribió o la captura no la muestra clara; vacío si no`, 'string', '') }}"
+            },
+            {
+              "name": "amount",
+              "value": "={{ $fromAI('monto', `Monto pagado en Bs si el cliente lo escribió y la captura no lo muestra claro; vacío si no`, 'string', '') }}"
+            },
+            {
+              "name": "date",
+              "value": "={{ $fromAI('fecha', `Fecha del pago si la captura no la muestra clara; vacío si no`, 'string', '') }}"
+            },
+            {
+              "name": "bank",
+              "value": "={{ $fromAI('banco_origen', `Banco desde el que pagó si la captura no lo muestra claro; vacío si no`, 'string', '') }}"
+            },
+            {
+              "name": "payer_document",
+              "value": "={{ $fromAI('cedula_pagador', `Cédula de quien pagó SOLO si no es la del cliente registrado; vacío si es la misma`, 'string', '') }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Farmasysdoc · Isabella"
+        }
+      }
     }
   ],
   "connections": {
@@ -986,6 +1092,28 @@
       ]
     },
     "enviar_a_analista": {
+      "ai_tool": [
+        [
+          {
+            "node": "Isabella",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "datos_pago_movil": {
+      "ai_tool": [
+        [
+          {
+            "node": "Isabella",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "conciliar_pago_movil": {
       "ai_tool": [
         [
           {

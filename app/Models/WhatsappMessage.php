@@ -23,6 +23,16 @@ class WhatsappMessage extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    public const RECEIPT_PENDING = 'pending';
+
+    public const RECEIPT_FAILED = 'failed';
+
+    public const RECEIPT_SENT = 'sent';
+
+    public const RECEIPT_DELIVERED = 'delivered';
+
+    public const RECEIPT_READ = 'read';
+
     /**
      * @var list<string>
      */
@@ -41,6 +51,8 @@ class WhatsappMessage extends Model
         'sent_by_user_id',
         'delivery_failed',
         'delivery_status',
+        'delivered_at',
+        'read_at',
         'meta',
     ];
 
@@ -55,6 +67,8 @@ class WhatsappMessage extends Model
             'latitude' => 'decimal:7',
             'longitude' => 'decimal:7',
             'delivery_failed' => 'boolean',
+            'delivered_at' => 'datetime',
+            'read_at' => 'datetime',
             'meta' => 'array',
         ];
     }
@@ -117,5 +131,20 @@ class WhatsappMessage extends Model
         }
 
         return implode("\n", $parts);
+    }
+
+    /**
+     * Estado visible de un mensaje saliente: enviando, no se envió, enviado (un check),
+     * entregado (doble check gris) o leído (doble check azul).
+     */
+    public function receiptState(): string
+    {
+        return match (true) {
+            $this->delivery_status === self::STATUS_PENDING => self::RECEIPT_PENDING,
+            $this->delivery_status === self::STATUS_FAILED => self::RECEIPT_FAILED,
+            $this->read_at !== null => self::RECEIPT_READ,
+            $this->delivered_at !== null => self::RECEIPT_DELIVERED,
+            default => self::RECEIPT_SENT,
+        };
     }
 }

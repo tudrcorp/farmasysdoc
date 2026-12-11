@@ -104,6 +104,11 @@ final class UltramsgWhatsappGateway implements WhatsappGateway
         return new WhatsappSendResult(true, $id !== null ? (string) $id : null);
     }
 
+    /**
+     * Ultramsg no permite mostrar «escribiendo…».
+     */
+    public function sendTyping(string $phone, int $seconds): void {}
+
     public function markChatRead(string $phone): bool
     {
         $setting = WhatsappAgentSetting::current();

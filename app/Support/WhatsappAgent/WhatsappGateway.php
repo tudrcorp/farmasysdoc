@@ -28,6 +28,12 @@ interface WhatsappGateway
     public function markChatRead(string $phone): bool;
 
     /**
+     * Muestra «escribiendo…» (los tres puntos) en el chat del cliente durante unos segundos.
+     * Es de mejor esfuerzo: si el proveedor no lo soporta o falla, no pasa nada.
+     */
+    public function sendTyping(string $phone, int $seconds): void;
+
+    /**
      * Descarga un archivo (foto o nota de voz) que envió el cliente.
      *
      * @return array{contents: string, mime: string|null}|null

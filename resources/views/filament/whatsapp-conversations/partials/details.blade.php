@@ -1,29 +1,81 @@
 @php
     use App\Enums\PosHeldSaleStatus;
+    use App\Enums\WhatsappFulfillmentType;
+    use App\Enums\WhatsappImageKind;
 
-    /** @var \App\Models\WhatsappConversation $conversation */
+    /**
+     * @var \App\Models\WhatsappConversation $conversation
+     * @var string $agentName
+     * @var string $closeAction Expresión Alpine que cierra el panel.
+     */
     $contact = $conversation->contact;
-    $card = 'rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10';
-    $cardTitle = 'mb-3 flex items-center justify-between gap-2';
-    $titleText = 'flex items-center gap-1.5 text-[13px] font-semibold text-gray-900 dark:text-white';
-    $label = 'text-[11.5px] text-gray-500 dark:text-gray-400';
-    $value = 'text-[13.5px] text-gray-900 dark:text-gray-100';
+    $isOpen = $conversation->isOpen();
+    $sectionTitle = 'text-xs font-bold tracking-wider text-gray-600 uppercase dark:text-gray-400';
+    $label = 'text-xs text-gray-600 dark:text-gray-400';
+    $value = 'text-[13.5px] text-gray-950 dark:text-gray-100';
+
+    $recipes = $conversation->prescriptionReadings->filter(fn ($reading): bool => $reading->isRecipe());
+    $pendingRecipes = $recipes->whereNull('validated_at');
+    $hasControlled = $pendingRecipes->contains(fn ($reading): bool => (bool) $reading->has_controlled_substance);
+    $missingProducts = $conversation->items->whereNull('product_id')->count();
+    $hasAddress = filled($conversation->delivery_address) || $conversation->delivery_latitude !== null;
+
+    $steps = [
+        ['label' => 'Cliente', 'state' => $contact?->client_id !== null || (filled($contact?->full_name) && filled($contact?->document_number)) ? 'done' : 'todo'],
+        ['label' => 'Productos', 'state' => $conversation->items->isEmpty() ? 'todo' : ($missingProducts > 0 ? 'warn' : 'done')],
+        ['label' => 'Récipe', 'state' => $recipes->isEmpty() ? 'skip' : ($pendingRecipes->isNotEmpty() ? 'warn' : 'done')],
+        ['label' => 'Entrega', 'state' => match (true) {
+            $conversation->fulfillment_type === WhatsappFulfillmentType::Pickup => 'done',
+            $conversation->fulfillment_type === WhatsappFulfillmentType::Delivery && $hasAddress => 'done',
+            $conversation->fulfillment_type !== null => 'warn',
+            default => 'todo',
+        }],
+    ];
+
+    $stepBar = fn (string $state): string => match ($state) {
+        'done' => 'bg-teal-700 dark:bg-teal-500',
+        'warn' => 'bg-amber-500',
+        'skip' => 'bg-gray-300 dark:bg-white/20',
+        default => 'bg-gray-200 dark:bg-white/10',
+    };
+    $stepText = fn (string $state): string => match ($state) {
+        'done' => 'text-teal-800 dark:text-teal-300',
+        'warn' => 'text-amber-800 dark:text-amber-300',
+        default => 'text-gray-600 dark:text-gray-400',
+    };
+    $stepHint = fn (string $state): string => match ($state) {
+        'done' => 'listo',
+        'warn' => 'por revisar',
+        'skip' => 'no aplica',
+        default => 'pendiente',
+    };
 @endphp
 
-<div class="flex min-h-full flex-col gap-3">
-    {{-- Encabezado del cliente --}}
-    <div class="flex flex-col items-center gap-1 px-2 pt-2 pb-1 text-center">
-        <div class="text-base font-semibold text-gray-900 dark:text-white">{{ $contact?->displayName() }}</div>
-        <a href="https://wa.me/{{ $contact?->phone }}" target="_blank" rel="noopener" class="text-sm text-gray-500 hover:underline dark:text-gray-400">{{ $contact?->localPhone() }}</a>
-        <div class="mt-1 flex flex-wrap justify-center gap-1">
-            <x-filament::badge :color="$contact?->client_id ? 'success' : 'warning'" size="sm" :icon="$contact?->client_id ? 'heroicon-m-check-badge' : 'heroicon-m-exclamation-triangle'">
-                {{ $contact?->client_id ? 'Registrado en caja' : 'No registrado en caja' }}
-            </x-filament::badge>
+{{-- Encabezado --}}
+<div class="flex shrink-0 flex-col gap-3 border-b border-gray-100 px-4 pt-4 pb-3.5 dark:border-white/5">
+    <div class="flex items-center justify-between gap-2">
+        <div class="flex min-w-0 items-center gap-2">
+            <h2 class="text-base font-bold text-gray-950 dark:text-white">Pedido</h2>
+            <span class="truncate rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-700 dark:bg-white/10 dark:text-gray-300" title="Etapa según {{ $agentName }}">{{ $conversation->stageLabel() }}</span>
         </div>
+        <button type="button" x-on:click="{{ $closeAction }}" class="flex h-9 w-9 items-center justify-center rounded-xl text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-white/10" aria-label="Ocultar el pedido" title="Ocultar el pedido">
+            <x-filament::icon icon="heroicon-m-x-mark" class="h-5 w-5" />
+        </button>
     </div>
+    <ol class="grid grid-cols-4 gap-1.5" aria-label="Pasos del pedido">
+        @foreach ($steps as $step)
+            <li class="flex flex-col gap-1.5" title="{{ $step['label'] }}: {{ $stepHint($step['state']) }}">
+                <span class="h-1 rounded-full {{ $stepBar($step['state']) }}"></span>
+                <span class="text-[11px] font-semibold {{ $stepText($step['state']) }}">{{ $step['label'] }}<span class="sr-only">: {{ $stepHint($step['state']) }}</span></span>
+            </li>
+        @endforeach
+    </ol>
+</div>
 
+{{-- Cuerpo --}}
+<div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
     @if ($conversation->order_id || $conversation->pos_held_sale_id)
-        <div class="flex items-start gap-2 rounded-xl bg-success-50 p-3 text-sm text-success-800 ring-1 ring-success-600/20 dark:bg-success-500/10 dark:text-success-200">
+        <div class="flex items-start gap-2.5 rounded-2xl bg-teal-50 p-3 text-[13px] text-teal-900 ring-1 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-100 dark:ring-teal-400/20">
             <x-filament::icon icon="heroicon-m-check-circle" class="mt-0.5 h-5 w-5 shrink-0" />
             <div>
                 @if ($conversation->order)
@@ -37,166 +89,287 @@
         </div>
     @endif
 
-    {{-- Resumen del asistente --}}
-    <div class="{{ $card }}">
-        <div class="{{ $cardTitle }}">
-            <span class="{{ $titleText }}"><x-filament::icon icon="heroicon-m-sparkles" class="h-4 w-4 text-violet-500" /> Resumen de {{ $agentName }}</span>
-            <span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-600 dark:bg-white/10 dark:text-gray-300">{{ $conversation->stageLabel() }}</span>
-        </div>
-        @if (filled($conversation->escalation_reason))
-            <div class="mb-2 rounded-lg bg-danger-50 px-2.5 py-2 text-[13px] text-danger-700 dark:bg-danger-500/10 dark:text-danger-300">
-                {{ $conversation->escalation_reason }}
+    @if ($isOpen && $pendingRecipes->isNotEmpty())
+        <section class="flex flex-col gap-3 rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-300 dark:bg-amber-500/10 dark:ring-amber-400/30">
+            <div class="flex items-start gap-2.5">
+                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+                    <x-filament::icon icon="heroicon-m-shield-exclamation" class="h-4 w-4" />
+                </span>
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <h3 class="text-sm font-bold text-amber-950 dark:text-amber-100">Valida {{ $pendingRecipes->count() === 1 ? 'el récipe' : 'los récipes' }} antes de crear el pedido</h3>
+                    <p class="text-[13px] text-amber-900 dark:text-amber-200">
+                        {{ $hasControlled ? 'Incluye un medicamento controlado: revisa firma, sello y fecha.' : 'Revisa que el récipe esté vigente y sea del paciente.' }}
+                    </p>
+                </div>
             </div>
-        @endif
-        <p class="whitespace-pre-line text-[13.5px] leading-relaxed text-gray-700 dark:text-gray-300">{{ $conversation->summary ?: 'Aún sin resumen.' }}</p>
+            <div class="flex">{{ $this->validatePrescriptionsAction }}</div>
+        </section>
+    @endif
+
+    {{-- Resumen del asistente --}}
+    <section class="flex flex-col gap-2 rounded-2xl bg-indigo-50/60 p-3 ring-1 ring-indigo-600/10 dark:bg-indigo-500/10 dark:ring-indigo-400/20">
+        <h3 class="flex items-center gap-1.5 text-[13px] font-bold text-indigo-900 dark:text-indigo-200">
+            <x-filament::icon icon="heroicon-m-sparkles" class="h-4 w-4" /> Resumen de {{ $agentName }}
+        </h3>
+        <p class="text-[13px] leading-relaxed whitespace-pre-line text-gray-800 dark:text-gray-200">{{ $conversation->summary ?: 'Aún sin resumen.' }}</p>
         @if (filled($conversation->state['pending_question'] ?? null))
-            <div class="mt-3 rounded-lg bg-gray-50 px-2.5 py-2 dark:bg-white/5">
+            <div class="rounded-xl bg-white/80 px-2.5 py-2 dark:bg-white/5">
                 <div class="{{ $label }}">Última pregunta al cliente</div>
                 <div class="{{ $value }}">{{ $conversation->state['pending_question'] }}</div>
             </div>
         @endif
         @if (filled($conversation->state['notes'] ?? null))
-            <div class="mt-2"><div class="{{ $label }}">Notas</div><div class="{{ $value }}">{{ $conversation->state['notes'] }}</div></div>
+            <div><div class="{{ $label }}">Notas</div><div class="{{ $value }}">{{ $conversation->state['notes'] }}</div></div>
         @endif
-    </div>
+    </section>
 
     {{-- Cliente --}}
-    <div class="{{ $card }}">
-        <div class="{{ $cardTitle }}">
-            <span class="{{ $titleText }}"><x-filament::icon icon="heroicon-m-user" class="h-4 w-4 text-gray-400" /> Cliente</span>
+    <section class="flex flex-col gap-2">
+        <div class="flex min-h-8 items-center justify-between gap-2">
+            <h3 class="{{ $sectionTitle }}">Cliente</h3>
             {{ $this->registerCustomerAction }}
         </div>
-        <dl class="grid grid-cols-2 gap-x-3 gap-y-3">
-            <div class="col-span-2"><dt class="{{ $label }}">Nombre y apellido</dt><dd class="{{ $value }}">{{ $contact?->full_name ?: 'Sin confirmar' }}</dd></div>
-            <div><dt class="{{ $label }}">Cédula</dt><dd class="{{ $value }}">{{ $contact?->formattedDocument() ?? '—' }}</dd></div>
-            <div><dt class="{{ $label }}">Nombre en WhatsApp</dt><dd class="{{ $value }} truncate">{{ $contact?->profile_name ?: '—' }}</dd></div>
-        </dl>
+        <div class="flex items-start gap-3">
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span class="truncate text-sm font-semibold text-gray-950 dark:text-white">{{ $contact?->full_name ?: 'Nombre sin confirmar' }}</span>
+                <span class="text-[13px] text-gray-600 dark:text-gray-400">
+                    {{ $contact?->formattedDocument() ?? 'Sin cédula' }}
+                    @if (filled($contact?->profile_name))
+                        · WhatsApp: {{ $contact->profile_name }}
+                    @endif
+                </span>
+                <a href="https://wa.me/{{ $contact?->phone }}" target="_blank" rel="noopener" class="text-[13px] font-medium text-teal-800 hover:underline dark:text-teal-300">{{ $contact?->localPhone() }}</a>
+            </div>
+            <span @class([
+                'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                'bg-teal-50 text-teal-800 ring-teal-600/20 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/20' => $contact?->client_id,
+                'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-400/20' => ! $contact?->client_id,
+            ])>
+                <x-filament::icon :icon="$contact?->client_id ? 'heroicon-m-check' : 'heroicon-m-exclamation-triangle'" class="h-3 w-3" />
+                {{ $contact?->client_id ? 'En caja' : 'Sin registrar' }}
+            </span>
+        </div>
         @if ($contact?->client_data_mismatch)
-            <div class="mt-3 rounded-lg bg-warning-50 px-2.5 py-2 text-xs text-warning-800 dark:bg-warning-500/10 dark:text-warning-200">{{ $contact->client_data_mismatch_note }}</div>
+            <div class="rounded-xl bg-amber-50 px-2.5 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">{{ $contact->client_data_mismatch_note }}</div>
         @endif
-    </div>
+    </section>
 
     {{-- Productos --}}
-    <div class="{{ $card }}">
-        <div class="{{ $cardTitle }}">
-            <span class="{{ $titleText }}"><x-filament::icon icon="heroicon-m-shopping-bag" class="h-4 w-4 text-gray-400" /> Productos</span>
+    <section class="flex flex-col gap-2">
+        <div class="flex min-h-8 items-center justify-between gap-2">
+            <h3 class="{{ $sectionTitle }}">Productos{{ $conversation->items->isNotEmpty() ? ' · '.$conversation->items->count() : '' }}</h3>
             {{ $this->editItemsAction }}
         </div>
-        @forelse ($conversation->items as $item)
-            <div class="flex items-start justify-between gap-3 border-b border-gray-100 py-2 first:pt-0 last:border-0 last:pb-0 dark:border-white/5">
-                <div class="min-w-0">
-                    <div @class(['text-[13.5px] text-gray-900 dark:text-gray-100', 'text-warning-700 dark:text-warning-300' => $item->product_id === null])>
-                        {{ $item->product?->name ?? $item->requested_name }}
-                    </div>
-                    @if ($item->product_id === null)
-                        <div class="text-[11.5px] text-warning-600 dark:text-warning-400">No está en inventario: el equipo lo consigue (o elija el producto del catálogo)</div>
-                    @elseif (filled($item->notes))
-                        <div class="{{ $label }}">{{ $item->notes }}</div>
-                    @endif
-                </div>
-                <span class="shrink-0 rounded-md bg-gray-100 px-1.5 py-0.5 text-xs font-semibold text-gray-700 dark:bg-white/10 dark:text-gray-200">
-                    × {{ rtrim(rtrim(number_format((float) $item->quantity, 3, '.', ''), '0'), '.') }}
-                </span>
-            </div>
-        @empty
-            <p class="text-[13px] text-gray-500 dark:text-gray-400">Aún no hay productos.</p>
-        @endforelse
-    </div>
-
-    {{-- Entrega y pago --}}
-    <div class="{{ $card }}">
-        <div class="{{ $cardTitle }}">
-            <span class="{{ $titleText }}"><x-filament::icon icon="heroicon-m-truck" class="h-4 w-4 text-gray-400" /> Entrega y pago</span>
-            {{ $this->editDeliveryAction }}
-        </div>
-        <dl class="flex flex-col gap-3">
-            <div>
-                <dt class="{{ $label }}">Entrega</dt>
-                <dd class="{{ $value }}">{{ $conversation->fulfillment_type?->label() ?? 'Sin definir' }}{{ filled($conversation->state['preferred_branch'] ?? null) ? ' · prefiere '.$conversation->state['preferred_branch'] : '' }}</dd>
-            </div>
-            @if (filled($conversation->delivery_address) || $conversation->delivery_latitude !== null)
-                <div>
-                    <dt class="{{ $label }}">Dirección</dt>
-                    <dd class="{{ $value }}">
-                        {{ $conversation->delivery_address ?: 'Ubicación enviada por WhatsApp' }}
-                        @if (filled($conversation->delivery_reference))
-                            <span class="text-gray-500"> · {{ $conversation->delivery_reference }}</span>
-                        @endif
-                        @if ($conversation->delivery_latitude !== null)
-                            <a href="https://www.google.com/maps?q={{ $conversation->delivery_latitude }},{{ $conversation->delivery_longitude }}" target="_blank" rel="noopener" class="ml-1 font-medium text-primary-600 hover:underline dark:text-primary-400">Ver mapa</a>
-                        @endif
-                    </dd>
-                </div>
-            @endif
-            @if (filled($conversation->delivery_recipient_name))
-                <div><dt class="{{ $label }}">Recibe</dt><dd class="{{ $value }}">{{ $conversation->delivery_recipient_name }}{{ filled($conversation->delivery_recipient_phone) ? ' · '.$conversation->delivery_recipient_phone : '' }}</dd></div>
-            @endif
-            <div><dt class="{{ $label }}">Forma de pago</dt><dd class="{{ $value }}">{{ $conversation->payment_method_note ?: '—' }}</dd></div>
-        </dl>
-    </div>
-
-    {{-- Récipes --}}
-    @if ($conversation->prescriptionReadings->isNotEmpty())
-        <div class="{{ $card }}">
-            <div class="{{ $cardTitle }}">
-                <span class="{{ $titleText }}"><x-filament::icon icon="heroicon-m-photo" class="h-4 w-4 text-gray-400" /> Fotos leídas</span>
-                {{ $this->validatePrescriptionsAction }}
-            </div>
-            @foreach ($conversation->prescriptionReadings as $reading)
-                <div class="border-b border-gray-100 py-2 first:pt-0 last:border-0 last:pb-0 dark:border-white/5">
-                    <div class="mb-1.5 flex flex-wrap items-center gap-1.5">
-                        <x-filament::badge color="gray" size="sm" :icon="$reading->image_kind?->icon()">{{ $reading->image_kind?->label() ?? 'Récipe médico' }}</x-filament::badge>
-                        @if ($reading->isRecipe())
-                            <x-filament::badge :color="$reading->legibility?->filamentColor() ?? 'gray'" size="sm">{{ $reading->legibility?->label() }}</x-filament::badge>
-                        @endif
-                        @if ($reading->has_controlled_substance)
-                            <x-filament::badge color="danger" size="sm">Controlado</x-filament::badge>
-                        @endif
-                        <span class="{{ $label }}">{{ $reading->validated_at ? 'Validado por '.($reading->validatedBy?->name ?? 'analista') : 'Sin validar' }}</span>
-                    </div>
-                    @if ($reading->image_kind === \App\Enums\WhatsappImageKind::PaymentProof)
-                        @php $payment = $reading->payment_data ?? []; @endphp
-                        <dl class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
-                            @foreach (['amount' => 'Monto', 'reference' => 'Referencia', 'bank' => 'Banco emisor', 'destination_bank' => 'Banco receptor', 'date' => 'Fecha', 'destination' => 'Destino'] as $paymentKey => $paymentLabel)
-                                @if (filled($payment[$paymentKey] ?? null))
-                                    <div @class(['col-span-2' => in_array($paymentKey, ['bank', 'destination_bank', 'destination'], true)])>
-                                        <dt class="{{ $label }}">{{ $paymentLabel }}</dt>
-                                        <dd class="font-medium text-gray-900 dark:text-gray-100">{{ $payment[$paymentKey] }}</dd>
-                                    </div>
-                                @endif
-                            @endforeach
-                        </dl>
-                    @elseif (! $reading->isRecipe())
-                        <p class="text-[13px] text-gray-700 dark:text-gray-300">{{ $reading->description ?: '—' }}</p>
-                    @endif
-                    @forelse ($reading->items as $readingItem)
-                        <div class="flex items-baseline justify-between gap-2 text-[13px] text-gray-800 dark:text-gray-200">
-                            <span>{{ trim($readingItem->medication_name.' '.$readingItem->concentration) }}@if ($readingItem->quantity_text) <span class="text-gray-500">· {{ $readingItem->quantity_text }}</span>@endif</span>
-                            @if ($readingItem->confidence !== null)
-                                <span @class(['shrink-0 text-[11px] font-medium', 'text-danger-600' => (float) $readingItem->confidence < 0.7, 'text-gray-500' => (float) $readingItem->confidence >= 0.7])>{{ (int) round((float) $readingItem->confidence * 100) }}%</span>
+        @if ($conversation->items->isNotEmpty())
+            <div class="flex flex-col divide-y divide-gray-100 rounded-2xl ring-1 ring-gray-200 dark:divide-white/5 dark:ring-white/10">
+                @foreach ($conversation->items as $item)
+                    <div class="flex items-start justify-between gap-3 px-3 py-2.5">
+                        <div class="min-w-0">
+                            <div @class(['text-[13.5px] font-semibold', 'text-gray-950 dark:text-gray-100' => $item->product_id !== null, 'text-amber-800 dark:text-amber-300' => $item->product_id === null])>
+                                {{ $item->product?->name ?? $item->requested_name }}
+                            </div>
+                            @if ($item->product_id === null)
+                                <div class="text-xs text-amber-800 dark:text-amber-300">No está en inventario: el equipo lo consigue (o elija el producto del catálogo)</div>
+                            @elseif (filled($item->notes))
+                                <div class="{{ $label }}">{{ $item->notes }}</div>
                             @endif
                         </div>
-                    @empty
-                        @if ($reading->isRecipe())
-                            <p class="text-[13px] text-gray-500">No se identificaron medicamentos.</p>
-                        @endif
-                    @endforelse
-                    @if (filled($reading->doctor_name))
-                        <div class="mt-1 {{ $label }}">Médico: {{ $reading->doctor_name }}</div>
+                        <span class="shrink-0 rounded-lg bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-800 dark:bg-white/10 dark:text-gray-200">
+                            × {{ rtrim(rtrim(number_format((float) $item->quantity, 3, '.', ''), '0'), '.') }}
+                        </span>
+                    </div>
+                @endforeach
+            </div>
+        @else
+            <p class="rounded-2xl border border-dashed border-gray-300 px-3 py-3 text-[13px] text-gray-600 dark:border-white/15 dark:text-gray-400">Aún no hay productos. {{ $agentName }} los agrega mientras conversa, o usa «Editar».</p>
+        @endif
+    </section>
+
+    {{-- Pago móvil gestionado por el asistente --}}
+    @php
+        $pm = is_array($conversation->pago_movil) ? $conversation->pago_movil : null;
+        $pmStatus = $pm['status'] ?? null;
+        [$pmLabel, $pmTone] = match ($pmStatus) {
+            \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_CONCILIATED => ['Conciliado con el BDV', 'bg-teal-50 text-teal-900 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-100 dark:ring-teal-400/20'],
+            \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_VERIFYING => ['Verificando con el BDV', 'bg-sky-50 text-sky-900 ring-sky-600/20 dark:bg-sky-500/10 dark:text-sky-100 dark:ring-sky-400/20'],
+            \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_FAILED => ['No conciliado: revisar', 'bg-red-50 text-red-900 ring-red-600/20 dark:bg-red-500/10 dark:text-red-100 dark:ring-red-400/20'],
+            default => ['Esperando el pago del cliente', 'bg-amber-50 text-amber-900 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-100 dark:ring-amber-400/20'],
+        };
+    @endphp
+    @if ($pm !== null && $pmStatus !== null)
+        <section class="flex flex-col gap-2">
+            <h3 class="{{ $sectionTitle }}">Pago móvil</h3>
+            <div class="flex flex-col gap-2 rounded-2xl p-3 ring-1 {{ $pmTone }}">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="flex items-center gap-1.5 text-[13px] font-bold">
+                        <x-filament::icon :icon="$pmStatus === \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_CONCILIATED ? 'heroicon-m-check-badge' : 'heroicon-m-device-phone-mobile'" class="h-4 w-4" />
+                        {{ $pmLabel }}
+                    </span>
+                    @if (filled($pm['amount_ves'] ?? null))
+                        <span class="text-sm font-bold">{{ \App\Support\WhatsappAgent\PagoMovilFormat::bolivares((float) $pm['amount_ves']) }}</span>
                     @endif
                 </div>
-            @endforeach
-        </div>
+                <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                    <div><dt class="opacity-75">Sucursal</dt><dd class="font-semibold">{{ $pm['branch'] ?? '—' }}</dd></div>
+                    <div><dt class="opacity-75">Teléfono destino</dt><dd class="font-semibold">{{ $pm['destination_phone'] ?? '—' }}</dd></div>
+                    @if (filled($pm['reference'] ?? null))
+                        <div><dt class="opacity-75">Referencia</dt><dd class="font-semibold">{{ $pm['reference'] }}</dd></div>
+                    @endif
+                    @if (filled($pm['payer_phone'] ?? null))
+                        <div><dt class="opacity-75">Pagó desde</dt><dd class="font-semibold">{{ $pm['payer_phone'] }}</dd></div>
+                    @endif
+                    @if (filled($pm['rate'] ?? null))
+                        <div><dt class="opacity-75">Tasa usada</dt><dd class="font-semibold">{{ number_format((float) $pm['rate'], 2, ',', '.') }}</dd></div>
+                    @endif
+                    @if (filled($pm['attempts'] ?? null))
+                        <div><dt class="opacity-75">Consultas al BDV</dt><dd class="font-semibold">{{ $pm['attempts'] }}</dd></div>
+                    @endif
+                </dl>
+                @if ($pmStatus !== \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_CONCILIATED && filled($pm['last_bdv_message'] ?? null))
+                    <p class="text-xs opacity-90">BDV: {{ $pm['last_bdv_message'] }}</p>
+                @endif
+                @if ($pmStatus === \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_CONCILIATED && filled($pm['checked_by'] ?? null))
+                    <p class="text-xs opacity-90">Conciliado por {{ $pm['checked_by'] }}</p>
+                @endif
+                @if ($pmStatus !== \App\Services\WhatsappAgent\WhatsappPagoMovilService::STATUS_CONCILIATED && $conversation->isOpen())
+                    <div class="flex items-center justify-between gap-2 border-t border-current/10 pt-2">
+                        <span class="text-xs opacity-90">¿El cliente ya pagó? Verifícalo con el BDV.</span>
+                        {{ $this->conciliatePagoMovilAction }}
+                    </div>
+                @endif
+            </div>
+        </section>
+    @elseif ($conversation->isOpen())
+        <section class="flex flex-col gap-2">
+            <h3 class="{{ $sectionTitle }}">Pago móvil</h3>
+            <div class="flex items-center justify-between gap-3 rounded-2xl bg-gray-50 p-3 ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10">
+                <span class="text-xs text-gray-700 dark:text-gray-300">
+                    {{ $agentName }} aún no envió datos de pago móvil. Si el cliente ya pagó, concílialo aquí.
+                    @if (filled($pm['payer_phone'] ?? null))
+                        <span class="mt-0.5 block font-semibold text-gray-950 dark:text-white">Pagó desde {{ \App\Support\WhatsappAgent\PagoMovilFormat::phoneForDisplay($pm['payer_phone']) }}</span>
+                    @endif
+                </span>
+                {{ $this->conciliatePagoMovilAction }}
+            </div>
+        </section>
     @endif
 
-    {{-- Crear pedido --}}
-    @if ($conversation->isOpen())
-        <div class="sticky bottom-0 mt-auto -mx-3 -mb-3 border-t border-gray-200 bg-gray-50/95 p-3 backdrop-blur dark:border-white/10 dark:bg-gray-950/90">
-            <div class="mb-2 text-[12px] text-gray-500 dark:text-gray-400">Crear el pedido en la sucursal que elija</div>
-            <div class="grid grid-cols-2 gap-2">
-                {{ $this->convertToPickupAction }}
-                {{ $this->convertToDeliveryAction }}
+    {{-- Entrega y pago --}}
+    <section class="flex flex-col gap-2">
+        <div class="flex min-h-8 items-center justify-between gap-2">
+            <h3 class="{{ $sectionTitle }}">Entrega y pago</h3>
+            {{ $this->editDeliveryAction }}
+        </div>
+        <div class="flex flex-col gap-3">
+            <div class="flex items-start gap-2.5">
+                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-300">
+                    <x-filament::icon :icon="$conversation->fulfillment_type === WhatsappFulfillmentType::Pickup ? 'heroicon-m-building-storefront' : 'heroicon-m-truck'" class="h-4 w-4" />
+                </span>
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="text-sm font-semibold text-gray-950 dark:text-white">{{ $conversation->fulfillment_type?->label() ?? 'Entrega sin definir' }}{{ filled($conversation->state['preferred_branch'] ?? null) ? ' · prefiere '.$conversation->state['preferred_branch'] : '' }}</span>
+                    @if ($hasAddress)
+                        <span class="text-[13px] text-gray-600 dark:text-gray-400">
+                            {{ $conversation->delivery_address ?: 'Ubicación enviada por WhatsApp' }}
+                            @if (filled($conversation->delivery_reference))
+                                · {{ $conversation->delivery_reference }}
+                            @endif
+                            @if ($conversation->delivery_latitude !== null)
+                                · <a href="https://www.google.com/maps?q={{ $conversation->delivery_latitude }},{{ $conversation->delivery_longitude }}" target="_blank" rel="noopener" class="font-medium text-teal-800 hover:underline dark:text-teal-300">Ver mapa</a>
+                            @endif
+                        </span>
+                    @elseif ($conversation->fulfillment_type === WhatsappFulfillmentType::Delivery)
+                        <span class="text-[13px] text-amber-800 dark:text-amber-300">Falta la dirección de entrega.</span>
+                    @endif
+                    @if (filled($conversation->delivery_recipient_name))
+                        <span class="text-[13px] text-gray-600 dark:text-gray-400">Recibe: {{ $conversation->delivery_recipient_name }}{{ filled($conversation->delivery_recipient_phone) ? ' · '.$conversation->delivery_recipient_phone : '' }}</span>
+                    @endif
+                </div>
+            </div>
+            <div class="flex items-start gap-2.5">
+                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-300">
+                    <x-filament::icon icon="heroicon-m-credit-card" class="h-4 w-4" />
+                </span>
+                <div class="flex min-w-0 flex-col gap-0.5">
+                    <span class="text-sm font-semibold text-gray-950 dark:text-white">{{ $conversation->payment_method_note ?: 'Forma de pago sin definir' }}</span>
+                    @if ($conversation->branch)
+                        <span class="text-[13px] text-gray-600 dark:text-gray-400">Sucursal: {{ $conversation->branch->name }}</span>
+                    @endif
+                </div>
             </div>
         </div>
+    </section>
+
+    {{-- Fotos leídas --}}
+    @if ($conversation->prescriptionReadings->isNotEmpty())
+        <section class="flex flex-col gap-2">
+            <div class="flex min-h-8 items-center justify-between gap-2">
+                <h3 class="{{ $sectionTitle }}">Fotos leídas por {{ $agentName }}</h3>
+            </div>
+            <div class="flex flex-col divide-y divide-gray-100 rounded-2xl ring-1 ring-gray-200 dark:divide-white/5 dark:ring-white/10">
+                @foreach ($conversation->prescriptionReadings as $reading)
+                    <div class="flex flex-col gap-1.5 px-3 py-2.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <x-filament::badge color="gray" size="sm" :icon="$reading->image_kind?->icon()">{{ $reading->image_kind?->label() ?? 'Récipe médico' }}</x-filament::badge>
+                            @if ($reading->isRecipe())
+                                <x-filament::badge :color="$reading->legibility?->filamentColor() ?? 'gray'" size="sm">{{ $reading->legibility?->label() }}</x-filament::badge>
+                            @endif
+                            @if ($reading->has_controlled_substance)
+                                <x-filament::badge color="danger" size="sm">Controlado</x-filament::badge>
+                            @endif
+                            <span @class(['text-xs', 'font-semibold text-teal-800 dark:text-teal-300' => $reading->validated_at, 'text-gray-600 dark:text-gray-400' => ! $reading->validated_at])>
+                                {{ $reading->validated_at ? 'Validado por '.($reading->validatedBy?->name ?? 'analista') : 'Sin validar' }}
+                            </span>
+                        </div>
+                        @if ($reading->image_kind === WhatsappImageKind::PaymentProof)
+                            @php $payment = $reading->payment_data ?? []; @endphp
+                            <dl class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
+                                @foreach (['amount' => 'Monto', 'reference' => 'Referencia', 'bank' => 'Banco emisor', 'destination_bank' => 'Banco receptor', 'date' => 'Fecha', 'destination' => 'Destino'] as $paymentKey => $paymentLabel)
+                                    @if (filled($payment[$paymentKey] ?? null))
+                                        <div @class(['col-span-2' => in_array($paymentKey, ['bank', 'destination_bank', 'destination'], true)])>
+                                            <dt class="{{ $label }}">{{ $paymentLabel }}</dt>
+                                            <dd class="font-semibold text-gray-950 dark:text-gray-100">{{ $payment[$paymentKey] }}</dd>
+                                        </div>
+                                    @endif
+                                @endforeach
+                            </dl>
+                        @elseif (! $reading->isRecipe())
+                            <p class="text-[13px] text-gray-700 dark:text-gray-300">{{ $reading->description ?: '—' }}</p>
+                        @endif
+                        @forelse ($reading->items as $readingItem)
+                            <div class="flex items-baseline justify-between gap-2 text-[13px] text-gray-800 dark:text-gray-200">
+                                <span>{{ trim($readingItem->medication_name.' '.$readingItem->concentration) }}@if ($readingItem->quantity_text) <span class="text-gray-600 dark:text-gray-400">· {{ $readingItem->quantity_text }}</span>@endif</span>
+                                @if ($readingItem->confidence !== null)
+                                    <span @class(['shrink-0 text-[11px] font-semibold', 'text-red-700 dark:text-red-300' => (float) $readingItem->confidence < 0.7, 'text-gray-600 dark:text-gray-400' => (float) $readingItem->confidence >= 0.7])>{{ (int) round((float) $readingItem->confidence * 100) }}%</span>
+                                @endif
+                            </div>
+                        @empty
+                            @if ($reading->isRecipe())
+                                <p class="text-[13px] text-gray-600 dark:text-gray-400">No se identificaron medicamentos.</p>
+                            @endif
+                        @endforelse
+                        @if (filled($reading->doctor_name))
+                            <div class="{{ $label }}">Médico: {{ $reading->doctor_name }}</div>
+                        @endif
+                    </div>
+                @endforeach
+            </div>
+        </section>
     @endif
 </div>
+
+{{-- Crear pedido --}}
+@if ($isOpen)
+    <div class="flex shrink-0 flex-col gap-2.5 border-t border-gray-200 bg-white px-4 pt-3 pb-4 dark:border-white/10 dark:bg-gray-900">
+        <div class="flex items-center justify-between gap-2">
+            <span class="text-[13px] font-semibold text-gray-950 dark:text-white">Crear el pedido</span>
+            <span class="text-xs text-gray-600 dark:text-gray-400">en la sucursal que elijas</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+            {{ $this->convertToPickupAction }}
+            {{ $this->convertToDeliveryAction }}
+        </div>
+        @if ($pendingRecipes->isNotEmpty())
+            <p class="text-center text-xs text-amber-800 dark:text-amber-300">Antes de crearlo, valida {{ $pendingRecipes->count() === 1 ? 'el récipe' : 'los récipes' }}.</p>
+        @endif
+    </div>
+@endif

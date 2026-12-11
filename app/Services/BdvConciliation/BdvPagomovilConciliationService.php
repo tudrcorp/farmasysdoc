@@ -92,6 +92,7 @@ final class BdvPagomovilConciliationService
 
     /**
      * @param  array<string, mixed>  $validated  Campos del formulario + branch_id
+     * @param  string|null  $actorLabel  Quién concilia cuando no es un usuario del panel (p. ej. el asistente de WhatsApp).
      * @return array{
      *     success: bool,
      *     record: ConciliationBdv|null,
@@ -99,7 +100,7 @@ final class BdvPagomovilConciliationService
      *     user_message: string,
      * }
      */
-    public function conciliate(array $validated, User $user): array
+    public function conciliate(array $validated, ?User $user, ?string $actorLabel = null): array
     {
         $branchId = isset($validated['branch_id']) ? (int) $validated['branch_id'] : null;
         unset($validated['branch_id']);
@@ -130,6 +131,7 @@ final class BdvPagomovilConciliationService
             candidate: $payload,
             response: $response,
             environment: $environment,
+            actorLabel: $actorLabel,
         );
 
         $panel = $this->buildPanelFromResponse($response, 'Conciliación Pagomóvil', $success);
@@ -173,10 +175,11 @@ final class BdvPagomovilConciliationService
      */
     private function persistRecord(
         ?int $branchId,
-        User $user,
+        ?User $user,
         array $candidate,
         Response $response,
         string $environment,
+        ?string $actorLabel = null,
     ): ?ConciliationBdv {
         if ($branchId === null || $branchId <= 0) {
             return null;
@@ -193,7 +196,7 @@ final class BdvPagomovilConciliationService
 
             return ConciliationBdv::query()->create([
                 'branch_id' => $branchId,
-                'user_id' => $user->id,
+                'user_id' => $user?->id,
                 'sale_id' => null,
                 'environment' => $environment,
                 'payer_document' => (string) ($candidate['cedulaPagador'] ?? ''),
@@ -210,13 +213,13 @@ final class BdvPagomovilConciliationService
                 'bdv_payload' => $candidate,
                 'bdv_response' => $responseData,
                 'conciliated_at' => now(),
-                'created_by' => $user->email ?? $user->name ?? 'sistema',
+                'created_by' => $actorLabel ?? $user?->email ?? $user?->name ?? 'sistema',
             ]);
         } catch (Throwable $e) {
             Log::error('bdv.pagomovil_conciliation.persist_failed', [
                 'message' => $e->getMessage(),
                 'branch_id' => $branchId,
-                'user_id' => $user->id,
+                'user_id' => $user?->id,
             ]);
 
             return null;

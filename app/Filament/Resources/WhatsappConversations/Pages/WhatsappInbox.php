@@ -4,11 +4,15 @@ namespace App\Filament\Resources\WhatsappConversations\Pages;
 
 use App\Enums\WhatsappConversationHandler;
 use App\Enums\WhatsappConversationStatus;
+use App\Enums\WhatsappMessageAuthor;
+use App\Enums\WhatsappMessageType;
 use App\Filament\Resources\WhatsappConversations\Actions\WhatsappConversationActions;
 use App\Filament\Resources\WhatsappConversations\WhatsappConversationResource;
 use App\Models\User;
+use App\Models\WhatsappAgentSetting;
 use App\Models\WhatsappConversation;
 use App\Models\WhatsappMessage;
+use App\Services\Audit\AuditLogger;
 use App\Services\WhatsappAgent\WhatsappConversationWorkflow;
 use App\Services\WhatsappAgent\WhatsappOutboundMessenger;
 use Filament\Actions\Action;
@@ -43,6 +47,11 @@ class WhatsappInbox extends Page
     protected static string $resource = WhatsappConversationResource::class;
 
     protected string $view = 'filament.whatsapp-conversations.inbox';
+
+    /**
+     * Pantalla completa: la bandeja no muestra el menú lateral ni la barra superior del panel.
+     */
+    protected static string $layout = 'filament.whatsapp-conversations.layout';
 
     protected Width|string|null $maxContentWidth = Width::Full;
 
@@ -232,6 +241,68 @@ class WhatsappInbox extends Page
     }
 
     /**
+     * El analista abrió el chat en WhatsApp Desktop para llamar al cliente: queda anotado en la conversación.
+     * No se repite si vuelve a pulsar «Llamar» en menos de 2 minutos.
+     */
+    public function logWhatsappCall(): void
+    {
+        $conversation = $this->selectedConversation;
+        $user = Auth::user();
+
+        if (! $conversation instanceof WhatsappConversation || ! $user instanceof User || ! self::callablePhone($conversation)) {
+            return;
+        }
+
+        $recent = WhatsappMessage::query()
+            ->where('whatsapp_conversation_id', $conversation->getKey())
+            ->where('author', WhatsappMessageAuthor::System->value)
+            ->where('meta->event', 'whatsapp_call')
+            ->where('meta->user_id', (int) $user->getKey())
+            ->where('created_at', '>=', now()->subMinutes(2))
+            ->exists();
+
+        if ($recent) {
+            return;
+        }
+
+        WhatsappMessage::query()->create([
+            'whatsapp_conversation_id' => $conversation->getKey(),
+            'author' => WhatsappMessageAuthor::System,
+            'type' => WhatsappMessageType::Text,
+            'body' => 'Llamada por WhatsApp iniciada por '.$user->name,
+            'meta' => ['event' => 'whatsapp_call', 'user_id' => (int) $user->getKey()],
+        ]);
+
+        AuditLogger::record(
+            'whatsapp_call_started',
+            'WhatsApp · Llamada al cliente iniciada desde la bandeja',
+            WhatsappConversation::class,
+            $conversation->getKey(),
+            $conversation->contact?->displayName(),
+            ['module' => 'whatsapp_agent'],
+        );
+
+        unset($this->selectedConversation);
+    }
+
+    /**
+     * Número al que se puede llamar por WhatsApp (solo dígitos con código de país). Null si WhatsApp
+     * esconde el número del cliente (chat privado …@lid).
+     */
+    public static function callablePhone(WhatsappConversation $conversation): ?string
+    {
+        $contact = $conversation->contact;
+
+        if ($contact === null || filled($contact->chat_jid)) {
+            return null;
+        }
+
+        $digits = (string) preg_replace('/\D+/', '', (string) $contact->phone);
+
+        return strlen($digits) >= 10 && strlen($digits) <= 15 ? $digits : null;
+    }
+
+    /**
      * Mientras haya mensajes saliendo, la vista se refresca más seguido para mostrar el ✓.
      */
     public function pollInterval(): string
@@ -330,7 +401,7 @@ class WhatsappInbox extends Page
     {
         $counts = [];
 
-        foreach (['por_atender', 'mios'] as $folder) {
+        foreach (['por_atender', 'mios', 'en_gestion', 'asistente'] as $folder) {
             $query = WhatsappConversation::query();
             $this->applyFolder($query, $folder);
             $counts[$folder] = $query->count();
@@ -347,7 +418,7 @@ class WhatsappInbox extends Page
 
     public function takeAction(): Action
     {
-        return $this->forSelected(WhatsappConversationActions::take()->label('Tomar'));
+        return $this->forSelected(WhatsappConversationActions::take()->label('Tomar conversación'));
     }
 
     public function assignAction(): Action
@@ -357,12 +428,12 @@ class WhatsappInbox extends Page
 
     public function returnToAgentAction(): Action
     {
-        return $this->forSelected(WhatsappConversationActions::returnToAgent()->label('Devolver al asistente'));
+        return $this->forSelected(WhatsappConversationActions::returnToAgent()->label('Devolver a '.WhatsappAgentSetting::current()->agentDisplayName()));
     }
 
     public function closeAction(): Action
     {
-        return $this->forSelected(WhatsappConversationActions::close()->label('Cerrar'));
+        return $this->forSelected(WhatsappConversationActions::close()->label('Cerrar sin pedido'));
     }
 
     public function convertToPickupAction(): Action
@@ -392,7 +463,12 @@ class WhatsappInbox extends Page
 
     public function validatePrescriptionsAction(): Action
     {
-        return $this->forSelected(WhatsappConversationActions::validatePrescriptions());
+        return $this->forSelected(WhatsappConversationActions::validatePrescriptions()->button()->color('primary')->label('Marcar como validados'));
+    }
+
+    public function conciliatePagoMovilAction(): Action
+    {
+        return $this->forSelected(WhatsappConversationActions::conciliatePagoMovil());
     }
 
     private function forSelected(Action $action): Action

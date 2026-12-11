@@ -5,33 +5,17 @@ namespace App\Support\WhatsappAgent;
 use App\Enums\WhatsappMessageType;
 
 /**
- * Mensaje entrante ya interpretado desde el webhook de Ultramsg.
+ * Interpreta el webhook de Ultramsg y lo lleva a la forma común {@see WhatsappInboundMessage}.
  */
-final readonly class UltramsgInboundMessage
+final class UltramsgInboundMessage
 {
-    /**
-     * @param  array<string, mixed>  $raw
-     */
-    public function __construct(
-        public string $providerMessageId,
-        public string $phone,
-        public ?string $profileName,
-        public WhatsappMessageType $type,
-        public ?string $body,
-        public ?string $mediaUrl,
-        public ?float $latitude,
-        public ?float $longitude,
-        public ?string $quotedBody,
-        public array $raw,
-    ) {}
-
     /**
      * Interpreta el JSON del webhook. Devuelve null si no es un mensaje de un cliente
      * (eventos de envío propio, grupos, estados, acuses de lectura).
      *
      * @param  array<string, mixed>  $payload
      */
-    public static function fromWebhookPayload(array $payload): ?self
+    public static function fromWebhookPayload(array $payload): ?WhatsappInboundMessage
     {
         $event = (string) ($payload['event_type'] ?? '');
         $data = $payload['data'] ?? null;
@@ -73,7 +57,7 @@ final readonly class UltramsgInboundMessage
 
         $quoted = $data['quotedMsg'] ?? null;
 
-        return new self(
+        return new WhatsappInboundMessage(
             providerMessageId: mb_substr($providerId, 0, 191),
             phone: $phone,
             profileName: self::cleanText($data['pushname'] ?? null),
@@ -83,7 +67,7 @@ final readonly class UltramsgInboundMessage
             latitude: $latitude,
             longitude: $longitude,
             quotedBody: is_array($quoted) ? self::cleanText($quoted['body'] ?? null) : null,
-            raw: $data,
+            meta: array_filter(['provider_type' => is_string($data['type'] ?? null) ? $data['type'] : null]),
         );
     }
 

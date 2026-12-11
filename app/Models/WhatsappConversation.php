@@ -59,6 +59,7 @@ class WhatsappConversation extends Model
         'delivery_recipient_name',
         'delivery_recipient_phone',
         'payment_method_note',
+        'pago_movil',
         'state',
         'summary',
         'escalation_reason',
@@ -80,6 +81,7 @@ class WhatsappConversation extends Model
     protected function casts(): array
     {
         return [
+            'pago_movil' => 'array',
             'status' => WhatsappConversationStatus::class,
             'handled_by' => WhatsappConversationHandler::class,
             'fulfillment_type' => WhatsappFulfillmentType::class,

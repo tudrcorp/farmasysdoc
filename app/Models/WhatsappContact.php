@@ -22,6 +22,7 @@ class WhatsappContact extends Model
      */
     protected $fillable = [
         'phone',
+        'chat_jid',
         'profile_name',
         'full_name',
         'document_type',

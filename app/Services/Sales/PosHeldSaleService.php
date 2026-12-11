@@ -3,10 +3,12 @@
 namespace App\Services\Sales;
 
 use App\Enums\PosHeldSaleStatus;
+use App\Models\ConciliationBdv;
 use App\Models\PosHeldSale;
 use App\Models\Sale;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
+use App\Services\WhatsappAgent\WhatsappConversationConverter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -172,13 +174,62 @@ final class PosHeldSaleService
             return;
         }
 
-        $this->completableQuery($heldSaleId, $cashier)
+        $heldSale = $this->completableQuery($heldSaleId, $cashier)->first();
+
+        $updated = $this->completableQuery($heldSaleId, $cashier)
             ->update([
                 'status' => PosHeldSaleStatus::Completed->value,
                 'completed_at' => now(),
                 'sale_id' => $sale->getKey(),
                 'updated_at' => now(),
             ]);
+
+        if ($updated > 0 && $heldSale instanceof PosHeldSale) {
+            $this->tagAgentSale($heldSale, $sale);
+        }
+    }
+
+    /**
+     * Venta que hizo el asistente de WhatsApp: queda anotada en la venta («Venta de MariamIA (WhatsApp)…»)
+     * y la conciliación BDV que hizo el asistente queda enlazada a esa venta.
+     */
+    private function tagAgentSale(PosHeldSale $heldSale, Sale $sale): void
+    {
+        $formData = is_array($heldSale->form_data) ? $heldSale->form_data : [];
+
+        if (($formData['whatsapp_agent_sale'] ?? false) !== true) {
+            return;
+        }
+
+        $tag = WhatsappConversationConverter::agentSaleTag();
+        $details = collect([
+            $tag,
+            filled($formData['reference'] ?? null) && ($formData['payment_method'] ?? null) === 'pago_movil'
+                ? 'Pago Móvil BDV conciliado · Ref. '.$formData['reference']
+                : null,
+            $heldSale->whatsapp_conversation_id !== null ? 'Chat #'.$heldSale->whatsapp_conversation_id : null,
+        ])->filter()->implode(' · ');
+
+        $currentNotes = trim((string) $sale->notes);
+
+        if (! str_contains($currentNotes, $tag)) {
+            $sale->forceFill(['notes' => trim($details.($currentNotes !== '' ? "\n".$currentNotes : ''))])->saveQuietly();
+        }
+
+        $conciliationId = (int) ($formData['whatsapp_pago_movil_conciliation_id'] ?? 0);
+
+        if ($conciliationId > 0) {
+            ConciliationBdv::query()->whereKey($conciliationId)->whereNull('sale_id')->update(['sale_id' => $sale->getKey()]);
+        }
+
+        AuditLogger::record(
+            'pos_whatsapp_agent_sale_completed',
+            'Caja · Venta de WhatsApp hecha por el asistente cobrada · '.($sale->sale_number ?? $sale->getKey()),
+            Sale::class,
+            $sale->getKey(),
+            (string) ($sale->sale_number ?? ''),
+            ['module' => 'pos_caja', 'held_sale_id' => $heldSale->getKey(), 'conversation_id' => $heldSale->whatsapp_conversation_id, 'conciliation_id' => $conciliationId ?: null],
+        );
     }
 
     /**

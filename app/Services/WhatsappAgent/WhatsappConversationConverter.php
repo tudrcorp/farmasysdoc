@@ -15,6 +15,7 @@ use App\Models\OrderItem;
 use App\Models\PosHeldSale;
 use App\Models\Product;
 use App\Models\User;
+use App\Models\WhatsappAgentSetting;
 use App\Models\WhatsappConversation;
 use App\Models\WhatsappConversationItem;
 use App\Services\Audit\AuditLogger;
@@ -108,7 +109,11 @@ final class WhatsappConversationConverter
             $itemLines[] = 'Por conseguir: '.$name;
         }
 
+        $payment = WhatsappPagoMovilService::conciliatedPayment($conversation);
+        $byAgent = $actor === null || $payment !== null;
+
         $note = collect([
+            $byAgent ? self::agentSaleTag() : null,
             $fulfillment === WhatsappFulfillmentType::Delivery ? 'Delivery' : 'Retiro en tienda',
             filled($conversation->payment_method_note) ? 'Pago: '.$conversation->payment_method_note : null,
             $pendingToSource !== [] ? count($pendingToSource).' por conseguir' : null,
@@ -123,6 +128,8 @@ final class WhatsappConversationConverter
                 'client_id' => $clientId,
                 'sale_discount_percent' => null,
                 'line_items' => $lines,
+                ...($byAgent ? ['whatsapp_agent_sale' => true] : []),
+                ...self::pagoMovilFormData($payment, (int) $branch->getKey()),
             ],
             'item_lines' => $itemLines,
             'items_count' => count($lines),
@@ -154,6 +161,64 @@ final class WhatsappConversationConverter
         ])->save();
 
         return $heldSale;
+    }
+
+    /**
+     * Agrega a una venta en pausa ya creada el pago móvil que concilió el asistente, para que la caja la cobre
+     * sin volver a conciliar.
+     */
+    public function applyConciliatedPagoMovil(PosHeldSale $heldSale, WhatsappConversation $conversation): void
+    {
+        $payment = WhatsappPagoMovilService::conciliatedPayment($conversation);
+
+        if ($payment === null) {
+            return;
+        }
+
+        $formData = is_array($heldSale->form_data) ? $heldSale->form_data : [];
+        $note = collect([
+            str_contains((string) $heldSale->note, self::agentSaleTag()) ? null : self::agentSaleTag(),
+            (string) $heldSale->note,
+            'Pago Móvil BDV conciliado · Ref. '.$payment['reference'],
+        ])->filter()->implode(' · ');
+
+        $heldSale->update([
+            'note' => mb_substr($note, 0, 255),
+            'form_data' => [
+                ...$formData,
+                'whatsapp_agent_sale' => true,
+                ...self::pagoMovilFormData($payment, (int) $heldSale->branch_id),
+            ],
+        ]);
+    }
+
+    /**
+     * Etiqueta con la que se reconoce una venta hecha por el asistente (en la venta en pausa y en la venta).
+     */
+    public static function agentSaleTag(): string
+    {
+        return 'Venta de '.WhatsappAgentSetting::current()->agentDisplayName().' (WhatsApp)';
+    }
+
+    /**
+     * Campos de la caja para cobrar por Pago Móvil un pago ya conciliado con el BDV (misma sucursal y tasa del monto).
+     *
+     * @param  array{reference: string, amount_ves: string, rate: float, conciliation_id: int|null, branch_id: int}|null  $payment
+     * @return array<string, mixed>
+     */
+    private static function pagoMovilFormData(?array $payment, int $branchId): array
+    {
+        if ($payment === null || $payment['branch_id'] !== $branchId) {
+            return [];
+        }
+
+        return [
+            'payment_method' => 'pago_movil',
+            'reference' => $payment['reference'],
+            'bdv_pm_conciliated' => true,
+            'ves_usd_rate' => $payment['rate'] > 0 ? $payment['rate'] : null,
+            'whatsapp_pago_movil_conciliation_id' => $payment['conciliation_id'],
+        ];
     }
 
     public function toDeliveryOrder(WhatsappConversation $conversation, Branch $branch, User $analyst): Order
@@ -302,6 +367,10 @@ final class WhatsappConversationConverter
     private function buildNotes(WhatsappConversation $conversation): string
     {
         $lines = ['Pedido por WhatsApp · Delivery'];
+
+        if (($payment = WhatsappPagoMovilService::conciliatedPayment($conversation)) !== null) {
+            $lines[] = 'Pago Móvil BDV conciliado por '.WhatsappAgentSetting::current()->agentDisplayName().' · Ref. '.$payment['reference'].' · Bs. '.number_format((float) $payment['amount_ves'], 2, ',', '.');
+        }
 
         if (filled($conversation->payment_method_note)) {
             $lines[] = 'Pago: '.$conversation->payment_method_note;

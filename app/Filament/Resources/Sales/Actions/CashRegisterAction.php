@@ -6371,6 +6371,41 @@ final class CashRegisterAction
      * @param  list<array{product: Product, quantity: float, inventory: Inventory}>  $lines
      * @param  array{igtf_total: float, per_line: list<array{line_subtotal: float, tax_amount: float, line_total: float}>}  $pricing
      */
+    /**
+     * Total exacto que cobrará la caja por Pago Móvil, para cotizarlo fuera de la caja (asistente de WhatsApp).
+     * Mismo cálculo que el cobro: descuento comercial del cliente, IVA y redondeo fiscal en Bs.
+     * Sin descuentos manuales (esos solo los aplica un cajero autorizado).
+     *
+     * @param  list<array{product_id: int, quantity: float|int|string}>  $lineItems
+     * @return array{document_total_usd: float, document_total_ves: float}|null
+     */
+    public static function pagoMovilQuote(array $lineItems, int $branchId, ?int $clientId, float $vesPerUsd): ?array
+    {
+        if ($branchId <= 0 || $vesPerUsd <= 0.0 || $lineItems === []) {
+            return null;
+        }
+
+        $valid = self::buildValidPosLinesFromRaw($lineItems, $branchId);
+
+        if ($valid === []) {
+            return null;
+        }
+
+        $plan = self::resolvePosDiscountPlan($valid, null, $clientId, null);
+
+        if ($plan['invalid'] || $plan['lines'] === []) {
+            return null;
+        }
+
+        $pricing = self::finalizePosPricingFromValidLines($plan['lines'], 'pago_movil');
+        $totalVes = self::posFiscalVesTotal($plan['lines'], $pricing, $vesPerUsd);
+
+        return $totalVes === null ? null : [
+            'document_total_usd' => round((float) $pricing['document_total'], 2),
+            'document_total_ves' => round($totalVes, 2),
+        ];
+    }
+
     private static function posFiscalVesTotal(array $lines, array $pricing, float $vesPerUsd): ?float
     {
         if ($vesPerUsd <= 0.0) {

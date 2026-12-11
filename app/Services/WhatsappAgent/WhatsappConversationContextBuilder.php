@@ -92,6 +92,7 @@ final class WhatsappConversationContextBuilder
                 ],
                 'payment_method' => $conversation->payment_method_note,
                 'branch' => $conversation->branch?->name,
+                'pago_movil' => $this->pagoMovil($conversation),
             ],
             'branches' => Branch::query()
                 ->where('is_active', true)
@@ -219,5 +220,32 @@ final class WhatsappConversationContextBuilder
                     ->all(),
             ])
             ->all();
+    }
+
+    /**
+     * Estado del pago móvil para el asistente (sin datos del pagador más allá de lo necesario).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function pagoMovil(WhatsappConversation $conversation): ?array
+    {
+        $state = $conversation->pago_movil;
+
+        if (! is_array($state) || $state === []) {
+            return null;
+        }
+
+        return array_filter([
+            'status' => $state['status'] ?? null,
+            'branch_id' => $state['branch_id'] ?? null,
+            'branch' => $state['branch'] ?? null,
+            'amount_ves' => $state['amount_ves'] ?? null,
+            'destination_phone' => $state['destination_phone'] ?? null,
+            'reference' => $state['reference'] ?? null,
+            'attempts' => $state['attempts'] ?? null,
+            'quoted_at' => $state['quoted_at'] ?? null,
+            'conciliated_at' => $state['conciliated_at'] ?? null,
+            'last_bank_message' => $state['last_bdv_message'] ?? null,
+        ], static fn (mixed $value): bool => $value !== null && $value !== '');
     }
 }

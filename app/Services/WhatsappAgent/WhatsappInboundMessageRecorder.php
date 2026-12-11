@@ -11,7 +11,7 @@ use App\Models\WhatsappAgentSetting;
 use App\Models\WhatsappContact;
 use App\Models\WhatsappConversation;
 use App\Models\WhatsappMessage;
-use App\Support\WhatsappAgent\UltramsgInboundMessage;
+use App\Support\WhatsappAgent\WhatsappInboundMessage;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -26,9 +26,9 @@ final class WhatsappInboundMessageRecorder
     public function __construct(private readonly WhatsappAnalystNotifier $notifier) {}
 
     /**
-     * @return WhatsappMessage|null Null si el mensaje ya se había recibido (Ultramsg reintenta).
+     * @return WhatsappMessage|null Null si el mensaje ya se había recibido (los proveedores reintentan).
      */
-    public function record(UltramsgInboundMessage $inbound): ?WhatsappMessage
+    public function record(WhatsappInboundMessage $inbound): ?WhatsappMessage
     {
         if (WhatsappMessage::query()->where('provider_message_id', $inbound->providerMessageId)->exists()) {
             return null;
@@ -50,8 +50,8 @@ final class WhatsappInboundMessageRecorder
                     'longitude' => $inbound->longitude,
                     'meta' => array_filter([
                         'quoted_body' => $inbound->quotedBody,
-                        'provider_type' => $inbound->raw['type'] ?? null,
-                    ]),
+                        ...$inbound->meta,
+                    ], fn (mixed $value): bool => $value !== null && $value !== '' && $value !== []),
                 ]);
 
                 $conversation->forceFill([
@@ -81,12 +81,16 @@ final class WhatsappInboundMessageRecorder
         return $message;
     }
 
-    private function resolveContact(UltramsgInboundMessage $inbound): WhatsappContact
+    private function resolveContact(WhatsappInboundMessage $inbound): WhatsappContact
     {
         $contact = WhatsappContact::query()->firstOrNew(['phone' => $inbound->phone]);
 
         if ($inbound->profileName !== null) {
             $contact->profile_name = mb_substr($inbound->profileName, 0, 160);
+        }
+
+        if ($inbound->chatJid !== null) {
+            $contact->chat_jid = $inbound->chatJid;
         }
 
         $contact->last_message_at = now();
@@ -134,6 +138,7 @@ final class WhatsappInboundMessageRecorder
             && ! ($setting->agentCanRespond()
                 && $setting->allowsAgentFor($contact->phone)
                 && app(WhatsappConversationWorkflow::class)->returnToAgentIfAnalystIdle($conversation, (int) $setting->analyst_idle_minutes))) {
+            app(WhatsappPagoMovilPayerPhone::class)->captureReply($conversation, $message);
             $this->notifier->customerWroteToAnalyst($conversation, $message);
 
             return;

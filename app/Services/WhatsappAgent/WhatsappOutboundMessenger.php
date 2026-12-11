@@ -91,15 +91,24 @@ final class WhatsappOutboundMessenger
             default => $this->gateway->sendText($phone, (string) $message->body),
         };
 
+        $providerId = $result->sent && filled($result->providerMessageId) ? mb_substr((string) $result->providerMessageId, 0, 191) : null;
+        $canIndexProviderId = $providerId !== null
+            && ! WhatsappMessage::query()->where('provider_message_id', $providerId)->whereKeyNot($message->getKey())->exists();
+
         $message->forceFill([
             'delivery_status' => $result->sent ? WhatsappMessage::STATUS_SENT : WhatsappMessage::STATUS_FAILED,
             'delivery_failed' => ! $result->sent,
+            ...($canIndexProviderId ? ['provider_message_id' => $providerId] : []),
             'meta' => array_filter([
                 ...($message->meta ?? []),
                 'provider_id' => $result->providerMessageId,
                 'error' => $result->error,
             ]),
         ])->save();
+
+        if ($canIndexProviderId) {
+            app(WhatsappDeliveryReceiptRecorder::class)->applyPending($message);
+        }
 
         return $message;
     }
@@ -129,6 +138,10 @@ final class WhatsappOutboundMessenger
 
         if ($first->delivery_failed) {
             return $first;
+        }
+
+        if ($bubbles !== []) {
+            $this->gateway->sendTyping((string) $conversation->contact?->phone, self::typingSeconds($bubbles[0]) + 1);
         }
 
         $delay = 0;

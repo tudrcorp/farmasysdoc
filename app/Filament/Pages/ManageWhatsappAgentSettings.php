@@ -2,9 +2,11 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\WhatsappAgentProvider;
 use App\Models\User;
 use App\Models\WhatsappAgentSetting;
-use App\Support\WhatsappAgent\IsabellaDefaultPrompt;
+use App\Support\WhatsappAgent\EvolutionApi;
+use App\Support\WhatsappAgent\WhatsappAgentDefaultPrompt;
 use App\Support\WhatsappAgent\WhatsappGateway;
 use App\Support\WhatsappAgent\WhatsappPhoneNumber;
 use BackedEnum;
@@ -16,6 +18,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
@@ -28,10 +31,11 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\HtmlString;
 use UnitEnum;
 
 /**
- * Configuración del asistente de pedidos por WhatsApp: instancia de Ultramsg, conexión con n8n,
+ * Configuración del asistente de pedidos por WhatsApp: canal (Ultramsg o Evolution API), conexión con n8n,
  * modo prueba, horario de analistas e instrucciones del asistente.
  *
  * @property-read Schema $form
@@ -59,6 +63,13 @@ class ManageWhatsappAgentSettings extends Page
      */
     public ?array $data = [];
 
+    /**
+     * Último código QR de Evolution (data URI) mientras se vincula el número.
+     */
+    public ?string $evolutionQr = null;
+
+    public ?string $evolutionPairingCode = null;
+
     public function mount(): void
     {
         $setting = WhatsappAgentSetting::current();
@@ -69,8 +80,13 @@ class ManageWhatsappAgentSettings extends Page
             'test_phone_numbers' => $setting->normalizedTestPhoneNumbers(),
             'agent_name' => $setting->agentDisplayName(),
             'ultramsg_instance_url' => $setting->ultramsg_instance_url,
+            'provider' => $setting->activeProvider()->value,
             'ultramsg_token' => null,
             'webhook_url' => $setting->webhookUrl(),
+            'evolution_url' => $setting->evolution_url,
+            'evolution_api_key' => null,
+            'evolution_instance' => $setting->evolution_instance ?: 'farmadoc',
+            'evolution_webhook_url' => $setting->evolutionWebhookUrl(),
             'n8n_webhook_url' => $setting->n8n_webhook_url,
             'agent_api_token' => $setting->agent_api_token,
             'analyst_days' => array_map('strval', $setting->analystDays()),
@@ -119,9 +135,81 @@ class ManageWhatsappAgentSettings extends Page
                     ])
                     ->columnSpanFull(),
 
+                Section::make('Canal de WhatsApp')
+                    ->icon(Heroicon::ArrowsRightLeft)
+                    ->description('Por dónde entran y salen los mensajes del asistente. Cambiarlo no toca la bandeja, los pedidos ni n8n.')
+                    ->schema([
+                        ToggleButtons::make('provider')
+                            ->label('Proveedor')
+                            ->options(WhatsappAgentProvider::options())
+                            ->icons([
+                                WhatsappAgentProvider::Ultramsg->value => Heroicon::Cloud,
+                                WhatsappAgentProvider::Evolution->value => Heroicon::Server,
+                            ])
+                            ->inline()
+                            ->required()
+                            ->live(),
+                    ])
+                    ->columnSpanFull(),
+
+                Section::make('Instancia de Evolution API')
+                    ->icon(Heroicon::DevicePhoneMobile)
+                    ->description('El mismo servidor de Evolution de IntegraCorp, con una instancia propia para el número de Farmadoc.')
+                    ->visible(fn (Get $get): bool => $get('provider') === WhatsappAgentProvider::Evolution->value)
+                    ->schema([
+                        Grid::make(3)->schema([
+                            TextInput::make('evolution_url')
+                                ->label('URL de Evolution API')
+                                ->placeholder('http://127.0.0.1:8081')
+                                ->helperText('Mismo servidor: http://127.0.0.1:8081. Desde otro servidor: la URL https publicada.')
+                                ->url()
+                                ->maxLength(255),
+                            TextInput::make('evolution_api_key')
+                                ->label('Clave global (AUTHENTICATION_API_KEY)')
+                                ->password()
+                                ->revealable()
+                                ->placeholder(fn (): string => filled(WhatsappAgentSetting::current()->evolution_api_key) ? '•••••••• (guardada)' : '')
+                                ->helperText('Déjela vacía para conservar la clave guardada.')
+                                ->maxLength(255),
+                            TextInput::make('evolution_instance')
+                                ->label('Nombre de la instancia')
+                                ->placeholder('farmadoc')
+                                ->helperText('Solo letras, números, punto, guion y guion bajo. No use «sol» ni «sol2»: son de IntegraCorp.')
+                                ->regex('/^[A-Za-z0-9_.-]{1,40}$/')
+                                ->notIn(['sol', 'sol2'])
+                                ->maxLength(40),
+                        ]),
+                        TextInput::make('evolution_webhook_url')
+                            ->label('URL del webhook')
+                            ->helperText('Se configura sola al vincular el número o con «Configurar webhook». Evolution debe poder llegar a esta URL.')
+                            ->readOnly()
+                            ->copyable(copyMessage: 'Copiado')
+                            ->dehydrated(false),
+                        Actions::make([
+                            Action::make('linkEvolutionNumber')
+                                ->label('Vincular número (código QR)')
+                                ->icon(Heroicon::QrCode)
+                                ->color('primary')
+                                ->action(fn (): mixed => $this->linkEvolutionNumber()),
+                            Action::make('checkEvolutionState')
+                                ->label('Ver estado del número')
+                                ->icon(Heroicon::Signal)
+                                ->color('gray')
+                                ->action(fn (): mixed => $this->checkEvolutionState()),
+                            Action::make('configureEvolutionWebhook')
+                                ->label('Configurar webhook')
+                                ->icon(Heroicon::Link)
+                                ->color('gray')
+                                ->action(fn (): mixed => $this->configureEvolutionWebhook()),
+                            $this->sendTestMessageAction('sendTestMessageEvolution'),
+                        ]),
+                    ])
+                    ->columnSpanFull(),
+
                 Section::make('Instancia de Ultramsg')
                     ->icon(Heroicon::DevicePhoneMobile)
                     ->description('La instancia de WhatsApp que usa el asistente. Es independiente de la de avisos de caja, aunque para las pruebas puede ser la misma.')
+                    ->visible(fn (Get $get): bool => $get('provider') !== WhatsappAgentProvider::Evolution->value)
                     ->schema([
                         Grid::make(2)->schema([
                             TextInput::make('ultramsg_instance_url')
@@ -144,17 +232,7 @@ class ManageWhatsappAgentSettings extends Page
                             ->copyable(copyMessage: 'Copiado')
                             ->dehydrated(false),
                         Actions::make([
-                            Action::make('sendTestMessage')
-                                ->label('Enviar mensaje de prueba')
-                                ->icon(Heroicon::PaperAirplane)
-                                ->color('gray')
-                                ->schema([
-                                    TextInput::make('phone')
-                                        ->label('Teléfono')
-                                        ->placeholder('04121234567')
-                                        ->required(),
-                                ])
-                                ->action(fn (array $data): mixed => $this->sendTestMessage((string) $data['phone'])),
+                            $this->sendTestMessageAction('sendTestMessage'),
                             Action::make('regenerateWebhookSecret')
                                 ->label('Generar nueva URL del webhook')
                                 ->icon(Heroicon::ArrowPath)
@@ -165,6 +243,7 @@ class ManageWhatsappAgentSettings extends Page
                                     $setting = WhatsappAgentSetting::current();
                                     $setting->forceFill(['webhook_secret' => WhatsappAgentSetting::newWebhookSecret()])->save();
                                     $set('webhook_url', $setting->webhookUrl());
+                                    $set('evolution_webhook_url', $setting->evolutionWebhookUrl());
 
                                     Notification::make()->title('Nueva URL generada')->body('Péguela en la configuración de Ultramsg.')->success()->send();
                                 }),
@@ -178,7 +257,7 @@ class ManageWhatsappAgentSettings extends Page
                     ->schema([
                         TextInput::make('n8n_webhook_url')
                             ->label('URL del webhook de n8n (Production URL)')
-                            ->placeholder('https://n8n.su-dominio.com/webhook/isabella')
+                            ->placeholder('https://n8n.su-dominio.com/webhook/mariamia')
                             ->url()
                             ->maxLength(500),
                         TextInput::make('agent_api_token')
@@ -279,7 +358,7 @@ class ManageWhatsappAgentSettings extends Page
                                 Action::make('loadDefaultPrompt')
                                     ->label('Cargar instrucciones por defecto')
                                     ->icon(Heroicon::DocumentText)
-                                    ->action(fn (Set $set, Get $get): mixed => $set('system_prompt', IsabellaDefaultPrompt::text((string) ($get('agent_name') ?: 'Isabella')))),
+                                    ->action(fn (Set $set, Get $get): mixed => $set('system_prompt', WhatsappAgentDefaultPrompt::text((string) ($get('agent_name') ?: WhatsappAgentSetting::DEFAULT_AGENT_NAME)))),
                             ),
                     ])
                     ->columnSpanFull(),
@@ -321,6 +400,9 @@ class ManageWhatsappAgentSettings extends Page
             'test_mode' => (bool) ($data['test_mode'] ?? true),
             'test_phone_numbers' => array_values(array_unique($phones)),
             'agent_name' => trim((string) $data['agent_name']),
+            'provider' => WhatsappAgentProvider::tryFrom((string) ($data['provider'] ?? '')) ?? WhatsappAgentProvider::Ultramsg,
+            'evolution_url' => filled($data['evolution_url'] ?? null) ? rtrim(trim((string) $data['evolution_url']), '/') : $setting->evolution_url,
+            'evolution_instance' => filled($data['evolution_instance'] ?? null) ? trim((string) $data['evolution_instance']) : $setting->evolution_instance,
             'ultramsg_instance_url' => filled($data['ultramsg_instance_url'] ?? null) ? rtrim(trim((string) $data['ultramsg_instance_url']), '/') : null,
             'n8n_webhook_url' => filled($data['n8n_webhook_url'] ?? null) ? trim((string) $data['n8n_webhook_url']) : null,
             'analyst_schedule' => [
@@ -339,14 +421,19 @@ class ManageWhatsappAgentSettings extends Page
             $attributes['ultramsg_token'] = trim((string) $data['ultramsg_token']);
         }
 
+        if (filled($data['evolution_api_key'] ?? null)) {
+            $attributes['evolution_api_key'] = trim((string) $data['evolution_api_key']);
+        }
+
         $setting->fill($attributes)->save();
 
         $this->data['ultramsg_token'] = null;
+        $this->data['evolution_api_key'] = null;
         $this->data['test_phone_numbers'] = $attributes['test_phone_numbers'];
 
         $warnings = [];
         if ($setting->is_enabled && ! $setting->agentCanRespond()) {
-            $warnings[] = 'El asistente está encendido, pero falta la instancia de Ultramsg o la URL de n8n: no responderá hasta completarlas.';
+            $warnings[] = 'El asistente está encendido, pero falta la instancia de '.$setting->activeProvider()->label().' o la URL de n8n: no responderá hasta completarlas.';
         }
         if ($setting->test_mode && $setting->normalizedTestPhoneNumbers() === []) {
             $warnings[] = 'El modo prueba está activo sin teléfonos autorizados: el asistente no responderá a nadie.';
@@ -371,6 +458,194 @@ class ManageWhatsappAgentSettings extends Page
             ->body($result->sent ? 'Revise el WhatsApp de '.$phone.'.' : $result->error)
             ->status($result->sent ? 'success' : 'danger')
             ->send();
+    }
+
+    /**
+     * Crea la instancia si falta, apunta su webhook a Farmasysdoc y muestra el código QR.
+     * Guarda antes la conexión escrita en el formulario para no obligar a «Guardar» primero.
+     */
+    public function linkEvolutionNumber(): void
+    {
+        $api = $this->evolutionApiFromForm();
+
+        if ($api === null) {
+            return;
+        }
+
+        $state = $api->connectionState();
+
+        if ($state['state'] === EvolutionApi::STATE_OPEN) {
+            $webhook = $api->configureWebhook(WhatsappAgentSetting::current()->evolutionWebhookUrl());
+
+            Notification::make()
+                ->title('El número ya está vinculado')
+                ->body($webhook['ok'] ? 'El webhook quedó apuntando a Farmasysdoc.' : $webhook['error'])
+                ->status($webhook['ok'] ? 'success' : 'warning')
+                ->send();
+
+            return;
+        }
+
+        foreach ([$api->ensureInstance(), $api->configureWebhook(WhatsappAgentSetting::current()->evolutionWebhookUrl())] as $step) {
+            if (! $step['ok']) {
+                Notification::make()->title('No se pudo preparar la instancia')->body($step['error'])->danger()->send();
+
+                return;
+            }
+        }
+
+        if (! $this->refreshEvolutionQr($api)) {
+            return;
+        }
+
+        $this->replaceMountedAction('showEvolutionQr');
+    }
+
+    public function showEvolutionQrAction(): Action
+    {
+        return Action::make('showEvolutionQr')
+            ->modalHeading('Vincular el número de '.WhatsappAgentSetting::current()->agentDisplayName())
+            ->modalDescription('En el teléfono del número nuevo: WhatsApp → Dispositivos vinculados → Vincular un dispositivo, y escanee el código. El código cambia cada pocos segundos: si vence, genere otro.')
+            ->modalWidth('md')
+            ->modalContent(fn (): HtmlString => new HtmlString($this->evolutionQrHtml()))
+            ->modalSubmitActionLabel('Ya lo escaneé')
+            ->modalCancelActionLabel('Cerrar')
+            ->extraModalFooterActions([
+                Action::make('refreshEvolutionQr')
+                    ->label('Generar otro código')
+                    ->icon(Heroicon::ArrowPath)
+                    ->color('gray')
+                    ->action(fn (): bool => $this->refreshEvolutionQr(EvolutionApi::fromSettings())),
+            ])
+            ->action(function (): void {
+                $this->evolutionQr = null;
+                $this->evolutionPairingCode = null;
+                $this->checkEvolutionState();
+            });
+    }
+
+    public function checkEvolutionState(): void
+    {
+        $api = $this->evolutionApiFromForm();
+
+        if ($api === null) {
+            return;
+        }
+
+        $state = $api->connectionState();
+
+        Notification::make()
+            ->title(match ($state['state']) {
+                EvolutionApi::STATE_OPEN => 'Número vinculado',
+                EvolutionApi::STATE_CONNECTING => 'Esperando el código QR',
+                EvolutionApi::STATE_CLOSED, EvolutionApi::STATE_MISSING => 'Número sin vincular',
+                default => 'No se pudo consultar Evolution',
+            })
+            ->body($state['detail'])
+            ->status($state['state'] === EvolutionApi::STATE_OPEN ? 'success' : (in_array($state['state'], [EvolutionApi::STATE_UNREACHABLE, EvolutionApi::STATE_UNAUTHORIZED], true) ? 'danger' : 'warning'))
+            ->send();
+    }
+
+    public function configureEvolutionWebhook(): void
+    {
+        $api = $this->evolutionApiFromForm();
+
+        if ($api === null) {
+            return;
+        }
+
+        $result = $api->configureWebhook(WhatsappAgentSetting::current()->evolutionWebhookUrl());
+
+        Notification::make()
+            ->title($result['ok'] ? 'Webhook configurado' : 'No se pudo configurar el webhook')
+            ->body($result['ok'] ? 'Los mensajes del número llegarán a la bandeja de Farmasysdoc.' : $result['error'])
+            ->status($result['ok'] ? 'success' : 'danger')
+            ->send();
+    }
+
+    private function sendTestMessageAction(string $name): Action
+    {
+        return Action::make($name)
+            ->label('Enviar mensaje de prueba')
+            ->icon(Heroicon::PaperAirplane)
+            ->color('gray')
+            ->schema([
+                TextInput::make('phone')
+                    ->label('Teléfono')
+                    ->placeholder('04121234567')
+                    ->required(),
+            ])
+            ->action(fn (array $data): mixed => $this->sendTestMessage((string) $data['phone']));
+    }
+
+    /**
+     * Guarda la URL, la clave y la instancia escritas en el formulario (validadas) y devuelve el cliente.
+     */
+    private function evolutionApiFromForm(): ?EvolutionApi
+    {
+        $url = rtrim(trim((string) ($this->data['evolution_url'] ?? '')), '/');
+        $instance = trim((string) ($this->data['evolution_instance'] ?? ''));
+        $key = trim((string) ($this->data['evolution_api_key'] ?? ''));
+        $setting = WhatsappAgentSetting::current();
+
+        $error = match (true) {
+            filter_var($url, FILTER_VALIDATE_URL) === false || ! preg_match('#^https?://#i', $url) => 'Escriba una URL válida de Evolution API (http://… o https://…).',
+            preg_match('/^[A-Za-z0-9_.-]{1,40}$/', $instance) !== 1 => 'El nombre de la instancia solo admite letras, números, punto, guion y guion bajo.',
+            in_array(mb_strtolower($instance), ['sol', 'sol2'], true) => 'Las instancias «sol» y «sol2» son de IntegraCorp: use otro nombre, por ejemplo «farmadoc».',
+            $key === '' && blank($setting->evolution_api_key) => 'Escriba la clave global de Evolution.',
+            default => null,
+        };
+
+        if ($error !== null) {
+            Notification::make()->title('Revise la conexión con Evolution')->body($error)->warning()->send();
+
+            return null;
+        }
+
+        $setting->fill([
+            'evolution_url' => $url,
+            'evolution_instance' => $instance,
+            ...($key !== '' ? ['evolution_api_key' => $key] : []),
+        ])->save();
+
+        $this->data['evolution_api_key'] = null;
+
+        return new EvolutionApi($setting);
+    }
+
+    private function refreshEvolutionQr(EvolutionApi $api): bool
+    {
+        $result = $api->qrCode();
+
+        if ($result['qr'] === null) {
+            $state = $api->connectionState();
+
+            Notification::make()
+                ->title($state['state'] === EvolutionApi::STATE_OPEN ? 'El número ya está vinculado' : 'No se pudo generar el código QR')
+                ->body($state['state'] === EvolutionApi::STATE_OPEN ? $state['detail'] : ($result['error'] ?? 'Evolution no devolvió el código. Intente de nuevo en unos segundos.'))
+                ->status($state['state'] === EvolutionApi::STATE_OPEN ? 'success' : 'danger')
+                ->send();
+
+            return false;
+        }
+
+        $this->evolutionQr = $result['qr'];
+        $this->evolutionPairingCode = $result['pairing_code'];
+
+        return true;
+    }
+
+    private function evolutionQrHtml(): string
+    {
+        if ($this->evolutionQr === null || ! str_starts_with($this->evolutionQr, 'data:image/png;base64,')) {
+            return '<p class="text-sm text-gray-500">No hay código para mostrar. Pulse «Generar otro código».</p>';
+        }
+
+        $pairing = $this->evolutionPairingCode !== null
+            ? '<p class="mt-3 text-center text-sm text-gray-600 dark:text-gray-300">O vincule con el código: <strong class="font-mono tracking-widest">'.e($this->evolutionPairingCode).'</strong></p>'
+            : '';
+
+        return '<div class="flex flex-col items-center"><img src="'.e($this->evolutionQr).'" alt="Código QR para vincular WhatsApp" class="h-64 w-64 rounded-lg bg-white p-2" />'.$pairing.'</div>';
     }
 
     public static function canAccess(): bool

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\WhatsappConversations\Actions;
 
+use App\Enums\VenezuelanPagoMovilBank;
 use App\Enums\WhatsappConversationHandler;
 use App\Enums\WhatsappFulfillmentType;
 use App\Enums\WhatsappMessageAuthor;
@@ -15,14 +16,19 @@ use App\Services\WhatsappAgent\WhatsappConversationConverter;
 use App\Services\WhatsappAgent\WhatsappConversationWorkflow;
 use App\Services\WhatsappAgent\WhatsappCustomerRegistrar;
 use App\Services\WhatsappAgent\WhatsappOutboundMessenger;
+use App\Services\WhatsappAgent\WhatsappPagoMovilService;
+use App\Support\WhatsappAgent\PagoMovilFormat;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -370,6 +376,128 @@ final class WhatsappConversationActions
                 $record->prescriptionReadings()->whereNull('validated_at')->get()->each(fn ($reading) => $workflow->validatePrescription($reading, $user));
 
                 Notification::make()->title('Récipes validados')->success()->send();
+                $record->refresh();
+            });
+    }
+
+    /**
+     * El analista verifica con el BDV el pago móvil del cliente sin salir del chat. Viene lleno con lo que
+     * el asistente leyó de la captura; el analista revisa, corrige y concilia.
+     */
+    public static function conciliatePagoMovil(): Action
+    {
+        return Action::make('conciliatePagoMovil')
+            ->label('Conciliar pago móvil')
+            ->icon(Heroicon::CheckBadge)
+            ->color('success')
+            ->button()
+            ->size('sm')
+            ->visible(fn (WhatsappConversation $record): bool => $record->isOpen()
+                && (($record->pago_movil['status'] ?? null) !== WhatsappPagoMovilService::STATUS_CONCILIATED))
+            ->modalHeading('Conciliar pago móvil con el BDV')
+            ->modalDescription(function (WhatsappConversation $record): string {
+                $state = $record->pago_movil ?? [];
+
+                if (filled($state['amount_ves'] ?? null) && filled($state['destination_phone'] ?? null)) {
+                    return 'Pedido: '.PagoMovilFormat::bolivares((float) ($state['expected_amount_ves'] ?? $state['amount_ves'])).' · '.($state['branch'] ?? 'Sucursal').' · Pago móvil al '.$state['destination_phone'].'. Revisa los datos de la captura y concilia: el BDV solo confirma el monto exacto.';
+                }
+
+                return 'El asistente todavía no calculó el monto de este pedido. Elige la sucursal que recibió el pago y escribe el monto exacto que pagó el cliente.';
+            })
+            ->modalSubmitActionLabel('Conciliar con el BDV')
+            ->modalWidth('2xl')
+            ->fillForm(fn (WhatsappConversation $record): array => app(WhatsappPagoMovilService::class)->analystDefaults($record))
+            ->schema([
+                Grid::make(2)->schema([
+                    Select::make('branch_id')
+                        ->label('Sucursal que recibió el pago')
+                        ->options(fn (): array => Branch::query()->where('is_active', true)->whereNotNull('pm_conciliation_phone')->orderBy('name')->pluck('name', 'id')->all())
+                        ->searchable()
+                        ->required()
+                        ->visible(fn (WhatsappConversation $record): bool => blank($record->pago_movil['branch_id'] ?? null))
+                        ->columnSpanFull(),
+                    TextInput::make('reference')
+                        ->label('Referencia')
+                        ->placeholder('Ej. 001234567890')
+                        ->helperText('Solo los dígitos de la captura.')
+                        ->required()
+                        ->maxLength(20),
+                    TextInput::make('amount')
+                        ->label('Monto pagado (Bs.)')
+                        ->placeholder('Ej. 1234,56')
+                        ->helperText('El monto exacto de la captura.')
+                        ->required()
+                        ->live(onBlur: true)
+                        ->maxLength(20),
+                    DatePicker::make('date')
+                        ->label('Fecha del pago')
+                        ->native(false)
+                        ->displayFormat('d/m/Y')
+                        ->maxDate(now())
+                        ->minDate(now()->subDays(WhatsappPagoMovilService::MAX_PAYMENT_AGE_DAYS))
+                        ->required(),
+                    Select::make('bank')
+                        ->label('Banco de origen')
+                        ->options(fn (): array => collect(VenezuelanPagoMovilBank::cases())->mapWithKeys(fn (VenezuelanPagoMovilBank $bank): array => [$bank->value => $bank->value.' · '.$bank->bankName()])->all())
+                        ->searchable()
+                        ->required(),
+                    TextInput::make('payer_phone')
+                        ->label('Teléfono del pagador')
+                        ->placeholder('04121234567')
+                        ->helperText('El teléfono desde el que se hizo el pago móvil.')
+                        ->tel()
+                        ->required()
+                        ->maxLength(20),
+                    TextInput::make('payer_document')
+                        ->label('Cédula del pagador')
+                        ->placeholder('V12345678')
+                        ->required()
+                        ->maxLength(15),
+                    Toggle::make('accept_difference')
+                        ->label('Conciliar por el monto que pagó el cliente')
+                        ->helperText('El monto escrito no coincide con el del pedido. Márcalo solo si el cliente pagó otro monto y lo resolverás en caja.')
+                        ->visible(function (Get $get, WhatsappConversation $record): bool {
+                            $expected = $record->pago_movil['expected_amount_ves'] ?? $record->pago_movil['amount_ves'] ?? null;
+                            $typed = PagoMovilFormat::amount($get('amount'));
+
+                            return filled($expected) && $typed !== null && (int) round($typed * 100) !== (int) round((float) $expected * 100);
+                        })
+                        ->columnSpanFull(),
+                    Toggle::make('notify_customer')
+                        ->label('Confirmarle el pago al cliente por WhatsApp')
+                        ->helperText('Le llega a tu nombre: «¡Listo! Ya confirmamos su Pago Móvil…».')
+                        ->default(true)
+                        ->columnSpanFull(),
+                ]),
+            ])
+            ->action(function (WhatsappConversation $record, array $data, Action $action): void {
+                $user = self::user();
+
+                if (! $user instanceof User) {
+                    $action->halt();
+                }
+
+                $result = app(WhatsappPagoMovilService::class)->conciliateByAnalyst($record, $user, $data);
+
+                if ($result['status'] !== WhatsappPagoMovilService::STATUS_CONCILIATED) {
+                    Notification::make()
+                        ->title(match ($result['status']) {
+                            WhatsappPagoMovilService::STATUS_FAILED => 'El BDV no confirmó el pago',
+                            'amount_mismatch' => 'El monto no coincide con el pedido',
+                            'reference_used' => 'Esa referencia ya se usó',
+                            WhatsappPagoMovilService::STATUS_VERIFYING => 'Verificación en curso',
+                            default => 'Revisa los datos del pago',
+                        })
+                        ->body($result['message'])
+                        ->danger()
+                        ->persistent()
+                        ->send();
+
+                    $record->refresh();
+                    $action->halt();
+                }
+
+                Notification::make()->title('Pago móvil conciliado')->body($result['message'])->success()->send();
                 $record->refresh();
             });
     }

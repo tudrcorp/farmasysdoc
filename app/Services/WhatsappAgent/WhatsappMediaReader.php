@@ -44,7 +44,13 @@ Analiza la imagen que un cliente envió por WhatsApp a una farmacia y responde S
    - legibility: "legible" si todos los medicamentos se leen con seguridad; "dudosa" si alguno no se lee bien; "ilegible" si la foto está muy borrosa, cortada, oscura o no se entiende.
    - doctor_name y prescription_date si aparecen.
    - NUNCA inventes ni completes un nombre que no se lee: baja la confianza y explica el problema en issues.
-4. Si es "payment_proof": completa payment con monto (con la moneda tal como aparece, ej. "Bs 155.149,34" o "$20"), referencia, banco emisor, banco receptor, fecha y hora, teléfono o cuenta de destino y concepto.
+4. Si es "payment_proof": completa payment con monto (con la moneda tal como aparece, ej. "Bs 155.149,34" o "$20"), referencia, banco emisor, banco receptor, fecha y hora, teléfono o cuenta de destino y concepto. Además:
+   - amount_value: el monto como número con punto decimal (ej. 155149.34), solo si está en bolívares.
+   - reference: TODOS los dígitos de la referencia u operación, sin espacios ni guiones, exactamente como aparecen.
+   - date_iso: la fecha del pago en formato AAAA-MM-DD.
+   - origin_phone: teléfono desde el que se pagó, si aparece. destination_phone: teléfono al que se pagó (pago móvil), si aparece.
+   - origin_document: cédula o RIF de quien pagó, si aparece.
+   - NUNCA inventes datos: deja vacío lo que no se lea con seguridad.
 5. Si es "product": pon el producto en items (nombre, concentración y presentación) con su confianza.
 6. issues: problemas de la imagen o de la lectura, en español y en pocas palabras.
 PROMPT;
@@ -312,11 +318,16 @@ PROMPT;
                     'type' => 'OBJECT',
                     'properties' => [
                         'amount' => $string,
+                        'amount_value' => ['type' => 'NUMBER'],
                         'reference' => $string,
                         'bank' => $string,
                         'destination_bank' => $string,
                         'date' => $string,
+                        'date_iso' => $string,
                         'destination' => $string,
+                        'destination_phone' => $string,
+                        'origin_phone' => $string,
+                        'origin_document' => $string,
                         'concept' => $string,
                     ],
                 ],

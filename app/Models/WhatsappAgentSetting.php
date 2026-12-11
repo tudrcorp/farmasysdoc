@@ -2,7 +2,8 @@
 
 namespace App\Models;
 
-use App\Support\WhatsappAgent\IsabellaDefaultPrompt;
+use App\Enums\WhatsappAgentProvider;
+use App\Support\WhatsappAgent\WhatsappAgentDefaultPrompt;
 use App\Support\WhatsappAgent\WhatsappAgentUrls;
 use App\Support\WhatsappAgent\WhatsappPhoneNumber;
 use Illuminate\Database\Eloquent\Model;
@@ -15,6 +16,8 @@ use Illuminate\Support\Str;
  */
 class WhatsappAgentSetting extends Model
 {
+    public const DEFAULT_AGENT_NAME = 'MariamIA';
+
     public const DEFAULT_ANALYST_DAYS = [1, 2, 3, 4, 5, 6];
 
     public const DEFAULT_ANALYST_START = '08:00';
@@ -29,8 +32,12 @@ class WhatsappAgentSetting extends Model
         'test_mode',
         'test_phone_numbers',
         'agent_name',
+        'provider',
         'ultramsg_instance_url',
         'ultramsg_token',
+        'evolution_url',
+        'evolution_api_key',
+        'evolution_instance',
         'webhook_secret',
         'n8n_webhook_url',
         'agent_api_token',
@@ -47,6 +54,7 @@ class WhatsappAgentSetting extends Model
      */
     protected $hidden = [
         'ultramsg_token',
+        'evolution_api_key',
         'agent_api_token',
         'webhook_secret',
     ];
@@ -60,7 +68,9 @@ class WhatsappAgentSetting extends Model
             'is_enabled' => 'boolean',
             'test_mode' => 'boolean',
             'test_phone_numbers' => 'array',
+            'provider' => WhatsappAgentProvider::class,
             'ultramsg_token' => 'encrypted',
+            'evolution_api_key' => 'encrypted',
             'agent_api_token' => 'encrypted',
             'analyst_schedule' => 'array',
             'message_grouping_seconds' => 'integer',
@@ -101,14 +111,24 @@ class WhatsappAgentSetting extends Model
 
     public function agentDisplayName(): string
     {
-        return filled($this->agent_name) ? (string) $this->agent_name : 'Isabella';
+        return filled($this->agent_name) ? (string) $this->agent_name : self::DEFAULT_AGENT_NAME;
     }
 
     public function effectiveSystemPrompt(): string
     {
         return filled($this->system_prompt)
             ? (string) $this->system_prompt
-            : IsabellaDefaultPrompt::text($this->agentDisplayName());
+            : WhatsappAgentDefaultPrompt::text($this->agentDisplayName());
+    }
+
+    public function activeProvider(): WhatsappAgentProvider
+    {
+        return $this->provider instanceof WhatsappAgentProvider ? $this->provider : WhatsappAgentProvider::Ultramsg;
+    }
+
+    public function usesEvolution(): bool
+    {
+        return $this->activeProvider() === WhatsappAgentProvider::Evolution;
     }
 
     public function hasUltramsgCredentials(): bool
@@ -116,12 +136,25 @@ class WhatsappAgentSetting extends Model
         return filled($this->ultramsg_instance_url) && filled($this->ultramsg_token);
     }
 
+    public function hasEvolutionCredentials(): bool
+    {
+        return filled($this->evolution_url) && filled($this->evolution_api_key) && filled($this->evolution_instance);
+    }
+
     /**
-     * El asistente responde solo si está encendido y tiene a dónde enviar el turno (n8n).
+     * ¿El canal elegido tiene con qué enviar?
+     */
+    public function hasGatewayCredentials(): bool
+    {
+        return $this->usesEvolution() ? $this->hasEvolutionCredentials() : $this->hasUltramsgCredentials();
+    }
+
+    /**
+     * El asistente responde solo si está encendido, tiene a dónde enviar el turno (n8n) y el canal está configurado.
      */
     public function agentCanRespond(): bool
     {
-        return $this->is_enabled && filled($this->n8n_webhook_url) && $this->hasUltramsgCredentials();
+        return $this->is_enabled && filled($this->n8n_webhook_url) && $this->hasGatewayCredentials();
     }
 
     /**
@@ -167,6 +200,11 @@ class WhatsappAgentSetting extends Model
     public function webhookUrl(): string
     {
         return WhatsappAgentUrls::ultramsgWebhook((string) $this->webhook_secret);
+    }
+
+    public function evolutionWebhookUrl(): string
+    {
+        return WhatsappAgentUrls::evolutionWebhook((string) $this->webhook_secret);
     }
 
     /**

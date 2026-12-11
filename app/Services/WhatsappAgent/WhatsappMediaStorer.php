@@ -27,6 +27,8 @@ final class WhatsappMediaStorer
         'audio/mp4' => 'm4a',
         'audio/aac' => 'aac',
         'application/pdf' => 'pdf',
+        'image/heic' => 'heic',
+        'audio/amr' => 'amr',
     ];
 
     public function __construct(private readonly WhatsappGateway $gateway) {}
@@ -48,7 +50,7 @@ final class WhatsappMediaStorer
         }
 
         $mime = $download['mime'] ?? null;
-        $extension = self::EXTENSIONS[(string) $mime] ?? (pathinfo((string) parse_url((string) $message->media_url, PHP_URL_PATH), PATHINFO_EXTENSION) ?: 'bin');
+        $extension = self::EXTENSIONS[(string) $mime] ?? $this->extensionFromName($message);
         $path = self::DIRECTORY.'/'.now()->format('Y/m').'/'.$message->getKey().'-'.Str::random(12).'.'.Str::lower($extension);
 
         Storage::disk(WhatsappMessage::MEDIA_DISK)->put($path, $download['contents']);
@@ -59,5 +61,23 @@ final class WhatsappMediaStorer
         ])->save();
 
         return true;
+    }
+
+    /**
+     * Sin tipo conocido: la extensión del nombre que mandó el cliente o la de la URL del proveedor.
+     */
+    private function extensionFromName(WhatsappMessage $message): string
+    {
+        $fileName = is_string($message->meta['file_name'] ?? null) ? $message->meta['file_name'] : null;
+
+        foreach ([$fileName, (string) parse_url((string) $message->media_url, PHP_URL_PATH)] as $candidate) {
+            $extension = (string) preg_replace('/[^a-z0-9]/', '', Str::lower(pathinfo((string) $candidate, PATHINFO_EXTENSION)));
+
+            if ($extension !== '' && strlen($extension) <= 5) {
+                return $extension;
+            }
+        }
+
+        return 'bin';
     }
 }

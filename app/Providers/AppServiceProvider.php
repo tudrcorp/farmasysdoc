@@ -13,7 +13,7 @@ use App\Observers\PurchaseItemObserver;
 use App\Services\Partners\PartnerDashboardMetrics;
 use App\Support\Filesystem\ResilientFilesystem;
 use App\Support\Livewire\LivewireTemporaryUploadMirror;
-use App\Support\WhatsappAgent\UltramsgWhatsappGateway;
+use App\Support\WhatsappAgent\ConfiguredWhatsappGateway;
 use App\Support\WhatsappAgent\WhatsappGateway;
 use Carbon\CarbonImmutable;
 use Filament\Auth\Http\Responses\Contracts\LogoutResponse as FilamentLogoutResponseContract;
@@ -51,7 +51,7 @@ class AppServiceProvider extends ServiceProvider
             LogoutResponse::class,
         );
         $this->app->singleton(FortifyLogoutResponseContract::class, LogoutResponse::class);
-        $this->app->bind(WhatsappGateway::class, UltramsgWhatsappGateway::class);
+        $this->app->bind(WhatsappGateway::class, ConfiguredWhatsappGateway::class);
     }
 
     /**

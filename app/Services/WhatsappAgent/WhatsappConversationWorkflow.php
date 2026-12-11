@@ -105,7 +105,7 @@ final class WhatsappConversationWorkflow
             'escalated_off_hours' => false,
             'last_agent_turn_message_id' => $conversation->latestInboundMessageId(),
             'state' => [
-                ...($conversation->state ?? []),
+                ...collect($conversation->state ?? [])->except(WhatsappConversation::AGENT_LOCK_KEY)->all(),
                 'analyst_note' => filled($note) ? trim((string) $note) : null,
             ],
         ])->save();
@@ -133,7 +133,7 @@ final class WhatsappConversationWorkflow
      */
     public function returnToAgentIfAnalystIdle(WhatsappConversation $conversation, int $idleMinutes): bool
     {
-        if ($idleMinutes <= 0 || ! $conversation->isOpen() || $conversation->isHandledByAgent()) {
+        if ($idleMinutes <= 0 || ! $conversation->isOpen() || $conversation->isHandledByAgent() || $conversation->isAgentLocked()) {
             return false;
         }
 

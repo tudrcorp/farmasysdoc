@@ -30,6 +30,9 @@ class WhatsappConversation extends Model
      *
      * @var array<string, string>
      */
+    /** Clave de `state` que impide que el asistente retome la conversación (valor: quién la derivó). */
+    public const AGENT_LOCK_KEY = 'agent_locked';
+
     public const STAGES = [
         'saludo' => 'Saludo',
         'necesidad' => 'Identificando qué necesita',
@@ -222,6 +225,15 @@ class WhatsappConversation extends Model
         if ($latest !== null && $latest !== (int) $this->analyst_last_read_message_id) {
             $this->forceFill(['analyst_last_read_message_id' => $latest])->saveQuietly();
         }
+    }
+
+    /**
+     * La conversación llegó derivada (p. ej. desde Sol2) y solo la atiende un analista: el asistente no la
+     * retoma aunque el analista tarde en responder. Se libera solo si un analista la devuelve a mano.
+     */
+    public function isAgentLocked(): bool
+    {
+        return filled(($this->state ?? [])[self::AGENT_LOCK_KEY] ?? null);
     }
 
     public function isHandledByAgent(): bool

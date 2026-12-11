@@ -124,6 +124,7 @@ final class EvolutionWhatsappGateway implements WhatsappGateway
             ->whereHas('conversation', fn ($query) => $query->where('whatsapp_contact_id', $contact->getKey()))
             ->where('author', WhatsappMessageAuthor::Customer)
             ->whereNotNull('provider_message_id')
+            ->where('provider_message_id', 'not like', 'sol2-%')
             ->latest('id')
             ->limit($limit)
             ->get(['id', 'provider_message_id', 'meta']);

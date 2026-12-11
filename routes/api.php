@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\ExternalApiStatusController;
 use App\Http\Controllers\Api\ExternalBranchesController;
 use App\Http\Controllers\Api\ExternalBranchDispatchController;
 use App\Http\Controllers\Api\ExternalStockFailureController;
+use App\Http\Controllers\Api\ExternalWhatsappHandoffController;
 use App\Http\Controllers\Api\ExternalBranchTransferController;
 use App\Http\Controllers\Api\ExternalBranchInventoryController;
 use App\Http\Controllers\Api\ExternalInventoryController;
@@ -133,6 +134,16 @@ Route::prefix('external')
                 Route::post('/', [ExternalStockFailureController::class, 'store'])
                     ->name('api.external.stock-failures.store');
             });
+        Route::prefix('whatsapp-handoffs')
+            ->middleware(['api.ability:derivaciones-sol2', 'throttle:120,1'])
+            ->group(function (): void {
+                Route::post('/', [ExternalWhatsappHandoffController::class, 'store'])
+                    ->name('api.external.whatsapp-handoffs.store');
+                Route::post('/{reference}/files', [ExternalWhatsappHandoffController::class, 'storeFile'])
+                    ->where('reference', 'SOL2-[A-Za-z0-9-]{1,60}')
+                    ->name('api.external.whatsapp-handoffs.files');
+            });
+
         Route::prefix('branch-transfers')
             ->middleware(['api.ability:traslados-sucursales-tdg', 'throttle:60,1'])
             ->group(function (): void {

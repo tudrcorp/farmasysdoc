@@ -17,6 +17,7 @@ enum ApiClientAbility: string
     case BranchTransfers = 'traslados-sucursales-tdg';
     case BranchDispatches = 'despachos-telemedicina';
     case Sol2Handoffs = 'derivaciones-sol2';
+    case InventoryAdjustments = 'ajustes-inventario-tdg';
 
     public function label(): string
     {
@@ -25,6 +26,7 @@ enum ApiClientAbility: string
             self::MeneGrandeOrders => 'Pedido de Medicamentos (catálogo, pedidos y aprobación de traslados a las sucursales visibles)',
             self::BranchTransfers => 'Traslados entre sucursales visibles (solicitarlos; los aprueba Farmadoc con el flujo normal)',
             self::BranchDispatches => 'Despachos y fallas de telemedicina (descontar de las sucursales visibles lo que IntegraCorp entrega al paciente y registrar sus fallas de existencia)',
+            self::InventoryAdjustments => 'Ajustes de inventario de las sucursales visibles (aumentar o disminuir existencias con motivo; se aplican al instante y quedan en Ajustes de inventario)',
             self::Sol2Handoffs => 'Derivaciones de Sol2 (Tu Dr. En Casa): recibir en la Bandeja de WhatsApp los casos de «Gestión de medicamentos», con sus documentos',
         };
     }

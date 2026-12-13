@@ -20,6 +20,8 @@ final class InventoryAdjustmentApplyService
 {
     /**
      * @param  array<int, array<string, mixed>>  $items
+     * @param  string|null  $actorLabel  quién aparece como autor (p. ej. «IntegraCorp · Analista»); por defecto, el usuario
+     * @return list<array{product_id: int, product_name: string, quantity_delta: float, quantity_before: float, quantity_after: float, unit_cost_snapshot: float, cost_was_missing: bool, category_id: int}>
      *
      * @throws ValidationException
      */
@@ -29,7 +31,8 @@ final class InventoryAdjustmentApplyService
         array $items,
         ?string $notes,
         ?Authenticatable $actor = null,
-    ): void {
+        ?string $actorLabel = null,
+    ): array {
         if ($branchId <= 0) {
             throw ValidationException::withMessages([
                 'branch_id' => 'Sucursal inválida.',
@@ -45,7 +48,7 @@ final class InventoryAdjustmentApplyService
             ]);
         }
 
-        $actorLabel = self::actorLabel($actor);
+        $actorLabel = filled($actorLabel) ? mb_substr(trim($actorLabel), 0, 200) : self::actorLabel($actor);
         $reasonLabel = InventoryAdjustmentReason::label($reason);
 
         $appliedItems = [];
@@ -156,7 +159,8 @@ final class InventoryAdjustmentApplyService
                     throw new RuntimeException('No se pudo preparar inventario para el ajuste.');
                 }
 
-                $nextQuantity = round((float) $inventory->quantity + $delta, 3);
+                $previousQuantity = round((float) $inventory->quantity, 3);
+                $nextQuantity = round($previousQuantity + $delta, 3);
 
                 if ($delta < 0 && ! (bool) ($inventory->allow_negative_stock ?? false) && $nextQuantity < -0.0001) {
                     throw ValidationException::withMessages([
@@ -204,6 +208,8 @@ final class InventoryAdjustmentApplyService
                     'product_id' => $productId,
                     'product_name' => (string) ($product->name ?? ''),
                     'quantity_delta' => $delta,
+                    'quantity_before' => $previousQuantity,
+                    'quantity_after' => $nextQuantity,
                     'unit_cost_snapshot' => round(max(0.0, $productCost), 2),
                     'cost_was_missing' => $needsManualCost,
                     'category_id' => $categoryId > 0 ? $categoryId : (int) ($product->product_category_id ?? 0),
@@ -224,6 +230,8 @@ final class InventoryAdjustmentApplyService
                 'items' => $appliedItems,
             ],
         );
+
+        return $appliedItems;
     }
 
     private function assertActorMayApplyToBranch(int $branchId, ?Authenticatable $actor): void

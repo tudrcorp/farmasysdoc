@@ -43,6 +43,19 @@ final class InventoryAdjustmentReason
         ];
     }
 
+    /**
+     * Motivos que IntegraCorp puede usar (todos menos la anulación de compra, que es interna).
+     *
+     * @return array<string, string>
+     */
+    public static function externalOptions(): array
+    {
+        $options = self::options();
+        unset($options[self::PURCHASE_ANNULMENT]);
+
+        return $options;
+    }
+
     public static function label(?string $value): string
     {
         if (blank($value)) {

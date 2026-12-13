@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\ExternalBranchDispatchController;
 use App\Http\Controllers\Api\ExternalStockFailureController;
 use App\Http\Controllers\Api\ExternalWhatsappHandoffController;
 use App\Http\Controllers\Api\ExternalBranchTransferController;
+use App\Http\Controllers\Api\ExternalInventoryAdjustmentController;
 use App\Http\Controllers\Api\ExternalBranchInventoryController;
 use App\Http\Controllers\Api\ExternalInventoryController;
 use App\Http\Controllers\Api\ExternalMeneGrandeCatalogController;
@@ -96,7 +97,7 @@ Route::prefix('external')
         Route::get('/inventory/las-delicias', ExternalPrincipalInventoryController::class)
             ->name('api.external.inventory.las-delicias');
         Route::get('/visible-branches', ExternalVisibleBranchesController::class)
-            ->middleware(['api.ability:inventario-mene-grande,pedidos-mene-grande,traslados-sucursales-tdg', 'throttle:60,1'])
+            ->middleware(['api.ability:inventario-mene-grande,pedidos-mene-grande,traslados-sucursales-tdg,ajustes-inventario-tdg', 'throttle:60,1'])
             ->name('api.external.visible-branches');
         Route::get('/inventory/mene-grande', ExternalMeneGrandeInventoryController::class)
             ->middleware(['api.ability:inventario-mene-grande', 'throttle:30,1'])
@@ -144,6 +145,15 @@ Route::prefix('external')
                     ->name('api.external.whatsapp-handoffs.files');
             });
 
+        Route::prefix('inventory-adjustments')
+            ->middleware(['api.ability:ajustes-inventario-tdg', 'throttle:30,1'])
+            ->group(function (): void {
+                Route::post('/', [ExternalInventoryAdjustmentController::class, 'store'])
+                    ->name('api.external.inventory-adjustments.store');
+                Route::get('/{reference}', [ExternalInventoryAdjustmentController::class, 'show'])
+                    ->where('reference', 'AJ-[A-Z0-9-]{6,40}')
+                    ->name('api.external.inventory-adjustments.show');
+            });
         Route::prefix('branch-transfers')
             ->middleware(['api.ability:traslados-sucursales-tdg', 'throttle:60,1'])
             ->group(function (): void {

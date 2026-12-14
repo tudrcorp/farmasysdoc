@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\ExternalStockFailureController;
 use App\Http\Controllers\Api\ExternalWhatsappHandoffController;
 use App\Http\Controllers\Api\ExternalBranchTransferController;
 use App\Http\Controllers\Api\ExternalInventoryAdjustmentController;
+use App\Http\Controllers\Api\ExternalInventoryKardexController;
 use App\Http\Controllers\Api\ExternalBranchInventoryController;
 use App\Http\Controllers\Api\ExternalInventoryController;
 use App\Http\Controllers\Api\ExternalMeneGrandeCatalogController;
@@ -154,6 +155,10 @@ Route::prefix('external')
                     ->where('reference', 'AJ-[A-Z0-9-]{6,40}')
                     ->name('api.external.inventory-adjustments.show');
             });
+        Route::get('/inventory-kardex/{inventory}', ExternalInventoryKardexController::class)
+            ->whereNumber('inventory')
+            ->middleware(['api.ability:kardex-inventario-tdg', 'throttle:60,1'])
+            ->name('api.external.inventory-kardex.show');
         Route::prefix('branch-transfers')
             ->middleware(['api.ability:traslados-sucursales-tdg', 'throttle:60,1'])
             ->group(function (): void {

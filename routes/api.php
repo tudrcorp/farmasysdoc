@@ -114,6 +114,9 @@ Route::prefix('external')
                 Route::get('/orders/{order}', [ExternalMeneGrandeOrderController::class, 'show'])
                     ->where('order', 'MG-[A-Z0-9-]{6,40}')
                     ->name('api.external.mene-grande.orders.show');
+                Route::post('/orders/{order}/items', [ExternalMeneGrandeOrderController::class, 'append'])
+                    ->where('order', 'MG-[A-Z0-9-]{6,40}')
+                    ->name('api.external.mene-grande.orders.append');
                 Route::post('/orders/{order}/approve', [ExternalMeneGrandeOrderController::class, 'approve'])
                     ->where('order', 'MG-[A-Z0-9-]{6,40}')
                     ->name('api.external.mene-grande.orders.approve');

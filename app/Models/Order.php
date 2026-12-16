@@ -110,6 +110,11 @@ class Order extends Model
         'discount_total',
         'total',
         'notes',
+        'manual_items',
+        'external_additions',
+        'manual_resolved_at',
+        'manual_resolved_by',
+        'manual_resolution_note',
         'created_by',
         'updated_by',
     ];
@@ -121,6 +126,9 @@ class Order extends Model
     {
         return [
             'is_wholesale' => 'boolean',
+            'manual_items' => 'array',
+            'external_additions' => 'array',
+            'manual_resolved_at' => 'datetime',
             'partner_prices_by_cost_profit' => 'boolean',
             'partner_pricing_profit_percent' => 'decimal:6',
             'partner_pricing_affiliates_count' => 'integer',

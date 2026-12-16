@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\PartnerCompany;
 use App\Models\Product;
+use App\Support\Orders\MeneGrandeManualItems;
 use App\Support\Orders\MeneGrandeOrderFlow;
 use App\Support\Orders\MeneGrandeOrderNotifier;
 use Illuminate\Database\QueryException;
@@ -22,6 +23,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  *   ({@see \App\Support\Inventory\ApiClientBranches}); el origen siempre es Las Delicias.
  * - Idempotente por número de pedido: reenviar el mismo pedido devuelve el que ya existe.
  * - Los productos sin existencia en Las Delicias SÍ entran al pedido; se avisa a los administradores.
+ * - Los productos no catalogados (escritos a mano en IntegraCorp) se guardan en `manual_items`: solo
+ *   informativos, no entran al traslado.
  */
 final class MeneGrandeOrderPlacer
 {
@@ -47,10 +50,12 @@ final class MeneGrandeOrderPlacer
         }
 
         $items = $this->mergedItems($data['items']);
+        // No catalogados: solo informativos, no entran al traslado (MeneGrandeManualItems).
+        $manualItems = MeneGrandeManualItems::clean($data['manual_items'] ?? []);
         $products = Product::query()->whereKey(array_keys($items))->get(['id', 'name', 'sku', 'barcode'])->keyBy('id');
 
         try {
-            $order = DB::transaction(function () use ($data, $partner, $destination, $items, $products, $actor): Order {
+            $order = DB::transaction(function () use ($data, $partner, $destination, $items, $products, $manualItems, $actor): Order {
                 $requestedBy = trim((string) ($data['requested_by'] ?? ''));
                 $notes = trim((string) ($data['notes'] ?? ''));
 
@@ -73,6 +78,7 @@ final class MeneGrandeOrderPlacer
                     'tax_total' => 0,
                     'discount_total' => 0,
                     'total' => 0,
+                    'manual_items' => $manualItems !== [] ? $manualItems : null,
                     'notes' => trim('Reposición para la sucursal '.$destination->name.' (traslado desde Las Delicias).'
                         .($requestedBy !== '' ? ' Solicitado por '.$requestedBy.' en IntegraCorp.' : '')
                         .($notes !== '' ? ' Nota: '.$notes : '')),

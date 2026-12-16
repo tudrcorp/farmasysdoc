@@ -34,10 +34,49 @@ final class MeneGrandeOrderNotifier
             $body .= ' Tiene '.$count.' '.($count === 1 ? 'producto' : 'productos').' sin existencia suficiente en Las Delicias: '.implode('; ', $names).($count > 5 ? '; …' : '').'.';
         }
 
+        $manual = MeneGrandeManualItems::clean($order->manual_items);
+
+        if ($manual !== []) {
+            $body .= ' Además pide '.count($manual).' '.(count($manual) === 1 ? 'producto no catalogado' : 'productos no catalogados').' (no van en el traslado): '
+                .implode('; ', array_map(fn (array $line): string => MeneGrandeManualItems::label($line).' × '.$line['quantity'], array_slice($manual, 0, 5)))
+                .(count($manual) > 5 ? '; …' : '').'.';
+        }
+
         self::send(
-            $count > 0 ? 'Pedido de medicamentos con productos sin existencia' : 'Nuevo pedido de medicamentos de IntegraCorp',
+            match (true) {
+                $count > 0 => 'Pedido de medicamentos con productos sin existencia',
+                $manual !== [] => 'Pedido de medicamentos con productos no catalogados',
+                default => 'Nuevo pedido de medicamentos de IntegraCorp',
+            },
             $body,
-            $count > 0 ? 'warning' : 'info',
+            $count > 0 || $manual !== [] ? 'warning' : 'info',
+            'Ver orden de servicio',
+            self::serviceOrderUrl($order),
+        );
+    }
+
+    public static function itemsAdded(Order $order, int $products, int $manual): void
+    {
+        $parts = array_filter([
+            $products > 0 ? $products.' '.($products === 1 ? 'producto del catálogo' : 'productos del catálogo') : null,
+            $manual > 0 ? $manual.' '.($manual === 1 ? 'no catalogado' : 'no catalogados') : null,
+        ]);
+
+        self::send(
+            'IntegraCorp agregó productos al pedido '.$order->order_number,
+            'Se agregaron '.implode(' y ', $parts).' (fallas de inventario de '.($order->delivery_recipient_name ?: 'la sucursal destino').'). Revise el pedido antes de crear el traslado.',
+            'warning',
+            'Ver orden de servicio',
+            self::serviceOrderUrl($order),
+        );
+    }
+
+    public static function manualResolved(Order $order, string $by): void
+    {
+        self::send(
+            'Pedido '.$order->order_number.' atendido',
+            'Pedido solo con productos no catalogados, marcado como atendido por '.$by.'. IntegraCorp lo verá finalizado.',
+            'success',
             'Ver orden de servicio',
             self::serviceOrderUrl($order),
         );

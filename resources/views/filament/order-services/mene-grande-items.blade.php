@@ -29,6 +29,7 @@
         'no-disponible' => ['#9f1239', '#ffe4e6'], 'sin-existencia' => ['#9f1239', '#ffe4e6'],
         'no-existe' => ['#374151', '#e5e7eb'],
     ];
+    $manual = $order ? \App\Support\Orders\MeneGrandeManualItems::clean($order->manual_items) : [];
     $units = array_sum(array_column($lines, 'ordered'));
     $problems = count(array_filter($lines, fn (array $l): bool => $l['status'] !== 'completo'));
 @endphp
@@ -71,9 +72,64 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="5" style="padding:12px;text-align:center;opacity:.7;">El pedido no tiene productos.</td></tr>
+                    <tr><td colspan="5" style="padding:12px;text-align:center;opacity:.7;">Sin productos del catálogo: este pedido solo trae no catalogados (abajo).</td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
+
+    @if ($order?->manual_resolved_at)
+        <div style="border-radius:10px;padding:10px 12px;background:rgba(16,185,129,.10);border:1px solid rgba(16,185,129,.35);">
+            <strong>Atendido</strong> por {{ $order->manual_resolved_by ?? '—' }} el {{ $order->manual_resolved_at->format('d/m/Y h:i a') }}.
+            @if (filled($order->manual_resolution_note))
+                <div style="margin-top:4px;opacity:.85;">{{ $order->manual_resolution_note }}</div>
+            @endif
+        </div>
+    @endif
+
+    @if ($manual !== [])
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+            <div style="font-weight:600;">Productos no catalogados ({{ count($manual) }})</div>
+            <div style="font-size:13px;opacity:.8;">IntegraCorp los escribió a mano porque no existen en Farmadoc. Son solo informativos: no van en el traslado; gestiónelos aparte.</div>
+            <div style="overflow-x:auto;border:1px solid rgba(180,83,9,.35);border-radius:10px;">
+                <table style="width:100%;border-collapse:collapse;">
+                    <thead>
+                        <tr style="background:rgba(245,158,11,.10);text-align:left;">
+                            <th style="padding:8px 12px;">#</th>
+                            <th style="padding:8px 12px;">Nombre</th>
+                            <th style="padding:8px 12px;">Principio activo</th>
+                            <th style="padding:8px 12px;">Código</th>
+                            <th style="padding:8px 12px;text-align:right;">Pedido</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($manual as $i => $line)
+                            <tr style="border-top:1px solid rgba(127,127,127,.15);">
+                                <td style="padding:8px 12px;opacity:.6;">{{ $i + 1 }}</td>
+                                <td style="padding:8px 12px;font-weight:600;">{{ $line['name'] ?? '—' }}</td>
+                                <td style="padding:8px 12px;">{{ $line['active_ingredient'] ?? '—' }}</td>
+                                <td style="padding:8px 12px;font-family:monospace;font-size:12px;">{{ $line['code'] ?? '—' }}</td>
+                                <td style="padding:8px 12px;text-align:right;font-weight:600;">{{ $fmt($line['quantity']) }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @endif
+
+    @php($additions = is_array($order?->external_additions) ? $order->external_additions : [])
+    @if ($additions !== [])
+        <div style="font-size:13px;opacity:.85;display:flex;flex-direction:column;gap:2px;">
+            <div style="font-weight:600;">Agregado después por IntegraCorp (fallas de inventario)</div>
+            @foreach ($additions as $addition)
+                <div>
+                    {{ isset($addition['at']) ? \Illuminate\Support\Carbon::parse($addition['at'])->timezone(config('app.timezone'))->format('d/m/Y h:i a') : '—' }}
+                    · {{ $addition['requested_by'] ?? 'IntegraCorp' }}:
+                    {{ count($addition['items'] ?? []) }} del catálogo, {{ count($addition['manual_items'] ?? []) }} no catalogado(s)
+                    <span style="font-family:monospace;opacity:.7;">({{ $addition['reference'] ?? '' }})</span>
+                </div>
+            @endforeach
+        </div>
+    @endif
 </div>

@@ -127,6 +127,28 @@ final class MeneGrandeOrderFlow
         return hash('sha256', $transfer->getKey().'|'.implode(';', $parts));
     }
 
+    /**
+     * Estado del pedido para IntegraCorp. Sin traslado, un pedido solo con no catalogados que el
+     * analista marcó como atendido queda finalizado; lo demás sale del traslado.
+     */
+    public static function orderFlowStatus(Order $order, ?ProductTransfer $transfer, ?string $fingerprint = null): string
+    {
+        if (! $transfer instanceof ProductTransfer && $order->manual_resolved_at !== null) {
+            return self::FLOW_COMPLETED;
+        }
+
+        return self::flowStatus($transfer, $fingerprint);
+    }
+
+    /**
+     * Pedido sin productos del catálogo (solo no catalogados): no tiene nada que trasladar.
+     */
+    public static function isManualOnly(Order $order): bool
+    {
+        return MeneGrandeManualItems::clean($order->manual_items) !== []
+            && ! $order->items()->exists();
+    }
+
     public static function flowStatus(?ProductTransfer $transfer, ?string $fingerprint = null): string
     {
         if (! $transfer instanceof ProductTransfer) {

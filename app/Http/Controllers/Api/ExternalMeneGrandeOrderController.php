@@ -4,14 +4,17 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\ProductTransferStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AppendMeneGrandeOrderItemsRequest;
 use App\Http\Requests\ReviewMeneGrandeTransferRequest;
 use App\Http\Requests\StoreMeneGrandeOrderRequest;
 use App\Models\ApiClient;
 use App\Models\Order;
 use App\Models\ProductTransfer;
+use App\Services\Orders\MeneGrandeOrderAppender;
 use App\Services\Orders\MeneGrandeOrderApproval;
 use App\Services\Orders\MeneGrandeOrderPlacer;
 use App\Support\Inventory\ApiClientBranches;
+use App\Support\Orders\MeneGrandeManualItems;
 use App\Support\Orders\MeneGrandeOrderFlow;
 use App\Support\Orders\MeneGrandeTransferDocuments;
 use Illuminate\Http\JsonResponse;
@@ -58,6 +61,31 @@ class ExternalMeneGrandeOrderController extends Controller
         $record = $this->find($request, $order);
 
         return $record instanceof JsonResponse ? $record : $this->json(['data' => $this->payload($record)]);
+    }
+
+    /**
+     * Agrega productos a un pedido pendiente (Fallas de inventario de IntegraCorp). Idempotente por
+     * referencia; se rechaza si Farmadoc ya creó el traslado.
+     */
+    public function append(AppendMeneGrandeOrderItemsRequest $request, string $order, MeneGrandeOrderAppender $appender): JsonResponse
+    {
+        $record = $this->find($request, $order);
+
+        if ($record instanceof JsonResponse) {
+            return $record;
+        }
+
+        try {
+            $result = $appender->append($record, $request->validated(), $this->actor($request));
+        } catch (HttpException $exception) {
+            return $this->json(['message' => $exception->getMessage(), 'data' => $this->payload($record->fresh() ?? $record)], $exception->getStatusCode());
+        }
+
+        return $this->json([
+            'message' => $result['duplicate'] ? 'Esos productos ya se habían agregado.' : 'Productos agregados al pedido.',
+            'duplicate' => $result['duplicate'],
+            'data' => $this->payload($result['order']),
+        ]);
     }
 
     public function approve(ReviewMeneGrandeTransferRequest $request, string $order, MeneGrandeOrderApproval $approval): JsonResponse
@@ -137,7 +165,7 @@ class ExternalMeneGrandeOrderController extends Controller
         }
 
         $fingerprint = $transfer instanceof ProductTransfer ? MeneGrandeOrderFlow::fingerprint($transfer) : null;
-        $flow = MeneGrandeOrderFlow::flowStatus($transfer, $fingerprint);
+        $flow = MeneGrandeOrderFlow::orderFlowStatus($order, $transfer, $fingerprint);
 
         $lines = $transfer instanceof ProductTransfer && $transfer->status !== ProductTransferStatus::Cancelled
             ? MeneGrandeOrderFlow::comparison($order, $transfer)
@@ -171,6 +199,12 @@ class ExternalMeneGrandeOrderController extends Controller
                 'approved_by' => $transfer->partner_approved_by,
             ] : null,
             'lines' => $lines,
+            'manual_lines' => MeneGrandeManualItems::clean($order->manual_items),
+            'manual_resolution' => $order->manual_resolved_at !== null ? [
+                'resolved_at' => $order->manual_resolved_at->toIso8601String(),
+                'resolved_by' => $order->manual_resolved_by,
+                'note' => $order->manual_resolution_note,
+            ] : null,
             'documents' => $transfer instanceof ProductTransfer ? MeneGrandeTransferDocuments::forApi($transfer) : [],
         ];
     }

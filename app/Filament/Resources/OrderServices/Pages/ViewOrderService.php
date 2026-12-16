@@ -16,12 +16,15 @@ use App\Services\Inventory\MeneGrandeTransferBuilder;
 use App\Services\Orders\OrderAcceptanceService;
 use App\Services\Orders\PartnerOrderReceiptSync;
 use App\Support\Orders\MeneGrandeOrderFlow;
+use App\Support\Orders\MeneGrandeOrderNotifier;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class ViewOrderService extends ViewRecord
@@ -102,6 +105,7 @@ class ViewOrderService extends ViewRecord
             ->color('warning')
             ->visible(fn (): bool => ($order = $this->meneGrandeOrder()) !== null
                 && ! MeneGrandeOrderFlow::hasActiveTransfer($order)
+                && ! MeneGrandeOrderFlow::isManualOnly($order)
                 && MeneGrandeTransferBuilder::canBuild(Auth::user()))
             ->modalHeading(fn (): string => 'Crear traslado a '.($this->meneGrandeOrder()?->delivery_recipient_name ?: 'la sucursal destino'))
             ->modalDescription('Se arma con los productos del pedido y lo disponible hoy en Las Delicias. Revise las líneas antes de crearlo.')
@@ -149,6 +153,71 @@ class ViewOrderService extends ViewRecord
             });
     }
 
+    /**
+     * Pedido solo con productos no catalogados: no hay traslado que crear. El analista los gestiona
+     * aparte y lo marca como atendido; así queda finalizado aquí y en IntegraCorp.
+     */
+    private function resolveManualOnlyOrderAction(): Action
+    {
+        return Action::make('resolveManualOnlyOrder')
+            ->label('Marcar pedido como atendido')
+            ->icon(Heroicon::CheckBadge)
+            ->color('success')
+            ->visible(fn (): bool => ($order = $this->meneGrandeOrder()) !== null
+                && $order->manual_resolved_at === null
+                && ! MeneGrandeOrderFlow::hasActiveTransfer($order)
+                && MeneGrandeOrderFlow::isManualOnly($order)
+                && MeneGrandeTransferBuilder::canBuild(Auth::user()))
+            ->modalHeading('Marcar pedido como atendido')
+            ->modalDescription('Este pedido solo tiene productos no catalogados: no lleva traslado. Indique cómo se gestionaron; IntegraCorp lo verá finalizado.')
+            ->schema([
+                Textarea::make('note')
+                    ->label('¿Cómo se atendió?')
+                    ->placeholder('Ej.: se compraron al proveedor X y se enviaron a la sucursal el 16/12')
+                    ->required()
+                    ->minLength(5)
+                    ->maxLength(1000),
+            ])
+            ->modalSubmitActionLabel('Marcar como atendido')
+            ->action(function (array $data): void {
+                $user = Auth::user();
+                $order = $this->meneGrandeOrder();
+
+                if ($order === null || ! MeneGrandeTransferBuilder::canBuild($user)) {
+                    return;
+                }
+
+                $by = $user instanceof User ? (string) ($user->name ?: $user->email) : 'Farmadoc';
+                $resolved = DB::transaction(function () use ($order, $data, $by): bool {
+                    $locked = Order::query()->whereKey($order->getKey())->lockForUpdate()->first();
+
+                    if (! $locked instanceof Order || $locked->manual_resolved_at !== null || MeneGrandeOrderFlow::hasActiveTransfer($locked) || ! MeneGrandeOrderFlow::isManualOnly($locked)) {
+                        return false;
+                    }
+
+                    $locked->forceFill([
+                        'status' => OrderStatus::Completed,
+                        'manual_resolved_at' => now(),
+                        'manual_resolved_by' => mb_substr($by, 0, 200),
+                        'manual_resolution_note' => mb_substr(trim((string) $data['note']), 0, 1000),
+                        'updated_by' => mb_substr($by, 0, 200),
+                    ])->save();
+
+                    return true;
+                });
+
+                if (! $resolved) {
+                    Notification::make()->title('No se pudo marcar')->body('El pedido cambió: recargue la página.')->warning()->send();
+
+                    return;
+                }
+
+                MeneGrandeOrderNotifier::manualResolved($order, $by);
+                Notification::make()->title('Pedido atendido')->body('IntegraCorp lo verá finalizado en su próxima consulta.')->success()->send();
+                $this->refreshFormData([]);
+            });
+    }
+
     private function viewMeneGrandeTransferAction(): Action
     {
         return Action::make('viewMeneGrandeTransfer')
@@ -168,6 +237,7 @@ class ViewOrderService extends ViewRecord
     {
         return [
             $this->createMeneGrandeTransferAction(),
+            $this->resolveManualOnlyOrderAction(),
             $this->viewMeneGrandeTransferAction(),
             Action::make('reviewAcceptance')
                 ->label('Ver detalle del Pedido')

@@ -119,6 +119,12 @@ class ApiClientInfolist
                                 ->all())
                             ->badge()
                             ->color('info'),
+                        TextEntry::make('profit_percentage')
+                            ->label('% de ganancia (precio del Inventario TDG)')
+                            ->formatStateUsing(fn (mixed $state): string => is_numeric($state) ? 'Costo + '.rtrim(rtrim(number_format((float) $state, 2, ',', '.'), '0'), ',').' %' : 'Sin configurar')
+                            ->placeholder('Sin configurar: no recibe precios')
+                            ->badge()
+                            ->color(fn (mixed $state): string => is_numeric($state) ? 'success' : 'danger'),
                         TextEntry::make('last_used_at')
                             ->label('Último uso')
                             ->dateTime('d/m/Y H:i')

@@ -23,6 +23,7 @@ class ApiClient extends Model
         'allowed_ips',
         'abilities',
         'allowed_branch_ids',
+        'profit_percentage',
     ];
 
     /**
@@ -36,6 +37,7 @@ class ApiClient extends Model
             'allowed_ips' => 'array',
             'abilities' => 'array',
             'allowed_branch_ids' => 'array',
+            'profit_percentage' => 'decimal:2',
         ];
     }
 

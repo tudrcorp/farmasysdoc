@@ -7,17 +7,17 @@ use App\Models\Inventory;
 use App\Models\Product;
 use App\Support\Finance\DefaultVatRate;
 use App\Support\Inventory\ApiClientBranches;
+use App\Support\Inventory\ApiClientPricing;
 use App\Support\Inventory\InventoryStockHealth;
-use App\Support\Sales\ProductUnitPricingForBranch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Throwable;
 
 /**
  * Inventario TDG: existencias de una sucursal visible para la clave (`?branch_id=`; ver
- * {@see ApiClientBranches}) para IntegraCorp, con el costo de la fila y el
- * precio que se cobra en caja (el mismo de {@see ProductUnitPricingForBranch::resolve()}: precio
- * especial de la sucursal → precio directo → precio calculado), todo en USD. No expone datos de
+ * {@see ApiClientBranches}) para IntegraCorp, con el costo de la fila y el precio del cliente:
+ * costo + el % de ganancia configurado en el cliente del API, más IVA si aplica
+ * ({@see ApiClientPricing}; desde el 17/12/2026 ya no es el precio de caja), todo en USD. No expone datos de
  * auditoría interna. Exige el permiso {@see \App\Enums\ApiClientAbility::MeneGrandeInventory} en el
  * cliente API; quién ve los costos lo decide IntegraCorp con un permiso propio.
  */
@@ -39,6 +39,8 @@ class ExternalMeneGrandeInventoryController extends Controller
         }
 
         $data = [];
+        $percentage = ApiClientPricing::percentage($client);
+        $vatPercent = DefaultVatRate::percent();
 
         Inventory::query()
             ->select([
@@ -55,9 +57,9 @@ class ExternalMeneGrandeInventoryController extends Controller
                 'productCategory:id,name',
             ])
             ->orderBy('id')
-            ->chunkById(500, function ($rows) use (&$data, $branch): void {
+            ->chunkById(500, function ($rows) use (&$data, $percentage, $vatPercent): void {
                 foreach ($rows as $inventory) {
-                    $data[] = $this->row($inventory, (int) $branch->id);
+                    $data[] = $this->row($inventory, $percentage, $vatPercent);
                 }
             });
 
@@ -71,6 +73,11 @@ class ExternalMeneGrandeInventoryController extends Controller
             ],
             'generated_at' => now()->toIso8601String(),
             'currency' => 'USD',
+            'pricing' => [
+                'mode' => 'cost_plus_margin',
+                'profit_percentage' => $percentage,
+                'vat_percent' => $vatPercent,
+            ],
             'count' => count($data),
             'data' => $data,
         ]);
@@ -79,7 +86,7 @@ class ExternalMeneGrandeInventoryController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function row(Inventory $inventory, int $branchId): array
+    private function row(Inventory $inventory, ?float $percentage, float $vatPercent): array
     {
         $product = $inventory->product;
         $ingredients = $this->ingredients($inventory->active_ingredient);
@@ -112,48 +119,40 @@ class ExternalMeneGrandeInventoryController extends Controller
             'last_movement_at' => $inventory->last_movement_at?->toIso8601String(),
             'last_stock_take_at' => $inventory->last_stock_take_at?->toIso8601String(),
             'updated_at' => $inventory->updated_at?->toIso8601String(),
-            ...$this->pricing($inventory, $branchId),
+            ...$this->pricing($inventory, $percentage, $vatPercent),
         ];
     }
 
     /**
-     * Costo de la fila y precio de venta que se cobra hoy en la sucursal. Si el cálculo falla para un
+     * Costo de la fila y precio del cliente (costo + su % + IVA si aplica). Si el cálculo falla para un
      * producto, ese producto sale sin montos en lugar de tumbar todo el inventario.
      *
-     * @return array{cost_price: float|null, cost_with_vat: float|null, sale_price: float|null, sale_price_with_vat: float|null, applies_vat: bool|null, price_source: string|null}
+     * @return array{cost_price: float|null, cost_with_vat: float|null, sale_price: float|null, sale_price_with_vat: float|null, applies_vat: bool|null, price_source: string|null, profit_percentage: float|null}
      */
-    private function pricing(Inventory $inventory, int $branchId): array
+    private function pricing(Inventory $inventory, ?float $percentage, float $vatPercent): array
     {
         $product = $inventory->product;
-        $empty = ['cost_price' => null, 'cost_with_vat' => null, 'sale_price' => null, 'sale_price_with_vat' => null, 'applies_vat' => null, 'price_source' => null];
+        $empty = ['cost_price' => null, 'cost_with_vat' => null, 'sale_price' => null, 'sale_price_with_vat' => null, 'applies_vat' => null, 'price_source' => null, 'profit_percentage' => $percentage];
 
         if ($product === null) {
             return $empty;
         }
 
         try {
-            $price = ProductUnitPricingForBranch::resolve($product, $branchId, $inventory);
+            [$cost, $costWithVat] = $this->cost($inventory, $product);
+            $appliesVat = (bool) $product->applies_vat;
+
+            return [
+                'cost_price' => $cost,
+                'cost_with_vat' => $costWithVat,
+                'applies_vat' => $appliesVat,
+                ...ApiClientPricing::price($cost, $appliesVat, $percentage, $vatPercent),
+            ];
         } catch (Throwable $exception) {
             report($exception);
 
             return $empty;
         }
-
-        $directPrice = $product->getAttribute('direct_price');
-        [$cost, $costWithVat] = $this->cost($inventory, $product);
-
-        return [
-            'cost_price' => $cost,
-            'cost_with_vat' => $costWithVat,
-            'sale_price' => round(max(0.0, (float) $price['unit_net']), 2),
-            'sale_price_with_vat' => round(max(0.0, (float) $price['unit_final']), 2),
-            'applies_vat' => (bool) $price['applies_vat'],
-            'price_source' => match (true) {
-                $inventory->branchSpecialPriceAmount() !== null => 'special',
-                $directPrice !== null && $directPrice !== '' => 'direct',
-                default => 'calculated',
-            },
-        ];
     }
 
     /**

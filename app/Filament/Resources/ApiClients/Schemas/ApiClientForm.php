@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ApiClients\Schemas;
 use App\Enums\ApiClientAbility;
 use App\Models\ApiClient;
 use App\Models\Branch;
+use App\Support\Inventory\ApiClientPricing;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\TagsInput;
@@ -101,6 +102,24 @@ class ApiClientForm
                             ->searchable()
                             ->columns(['default' => 1, 'lg' => 2])
                             ->dehydrateStateUsing(fn (mixed $state): array => self::normalizeBranchIds($state)),
+                    ])
+                    ->columns(1)
+                    ->columnSpanFull(),
+
+                Section::make('Precio para el cliente')
+                    ->description('Precio que este cliente ve en el Inventario TDG: costo del producto + este porcentaje, más IVA si el producto lo lleva. No usa el precio de caja.')
+                    ->icon(Heroicon::Banknotes)
+                    ->schema([
+                        TextInput::make('profit_percentage')
+                            ->label('% de ganancia sobre el costo')
+                            ->numeric()
+                            ->minValue(0)
+                            ->maxValue(ApiClientPricing::MAX_PERCENTAGE)
+                            ->step(0.01)
+                            ->suffix('%')
+                            ->placeholder('Ej. 25')
+                            ->nullable()
+                            ->helperText('Ej.: costo $10 y 25 % → precio $12,50 (+ IVA si aplica). Vacío: el cliente no recibe precios. Cada cambio queda en la auditoría.'),
                     ])
                     ->columns(1)
                     ->columnSpanFull(),

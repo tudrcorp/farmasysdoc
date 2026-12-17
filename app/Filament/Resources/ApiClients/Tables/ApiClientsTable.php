@@ -34,6 +34,12 @@ class ApiClientsTable
                     ->copyableState(fn (ApiClient $record): string => $record->token_hash ?? '')
                     ->tooltip('Hash SHA-256 (referencia). No es el secreto Bearer.')
                     ->toggleable(),
+                TextColumn::make('profit_percentage')
+                    ->label('% ganancia')
+                    ->formatStateUsing(fn (mixed $state): string => is_numeric($state) ? rtrim(rtrim(number_format((float) $state, 2, ',', '.'), '0'), ',').' %' : '—')
+                    ->placeholder('—')
+                    ->alignEnd()
+                    ->toggleable(),
                 IconColumn::make('is_active')
                     ->label('Activo')
                     ->boolean()

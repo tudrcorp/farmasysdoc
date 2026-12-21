@@ -65,22 +65,11 @@ final class InventoryAuditExpressAction
                 ->options(fn (): array => BranchAuthScope::applyToBranchFormSelect(
                     Branch::query()->where('is_active', true)->orderBy('name'),
                 )->pluck('name', 'id')->all())
-                ->default(function (): ?int {
-                    $user = Auth::user();
-                    if (! $user instanceof User) {
-                        return null;
-                    }
-
-                    $ids = $user->isAdministrator()
-                        ? []
-                        : $user->restrictedBranchIdsForQueries();
-
-                    if (count($ids) === 1) {
-                        return $ids[0];
-                    }
-
-                    return filled($user->branch_id) ? (int) $user->branch_id : null;
-                })
+                ->default(fn (): ?int => self::defaultBranchId(Auth::user()))
+                ->placeholder('Elija la sucursal donde contó el producto')
+                ->helperText(fn (): ?string => self::defaultBranchId(Auth::user()) === null
+                    ? 'Usted trabaja con varias sucursales: elija aquí la sucursal donde está contando. El ajuste se aplica solo en ella.'
+                    : null)
                 ->required()
                 ->searchable()
                 ->preload()
@@ -195,9 +184,11 @@ final class InventoryAuditExpressAction
 
             Placeholder::make('update_form_heading')
                 ->hiddenLabel()
-                ->content(new HtmlString(
-                    '<p class="text-sm font-medium text-gray-950 dark:text-white">Aplicar actualización</p>'
-                    .'<p class="text-sm text-gray-500 dark:text-gray-400">Indique la cantidad contada y, si aplica, categoría o nuevo costo.</p>'
+                ->content(fn (Get $get): HtmlString => new HtmlString(
+                    '<div class="rounded-xl border border-primary-500/40 bg-primary-500/10 p-3">'
+                    .'<p class="text-sm font-semibold text-gray-950 dark:text-white">Se aplicará en: '.e(self::branchName((int) ($get('branch_id') ?? 0))).'</p>'
+                    .'<p class="mt-1 text-sm text-gray-600 dark:text-gray-300">Indique la cantidad contada en esa sucursal y, si aplica, categoría o nuevo costo. Si no es la sucursal donde contó, cámbiela arriba antes de guardar.</p>'
+                    .'</div>'
                 ))
                 ->visible(fn (Get $get): bool => filled($get('product_id')) && ! (bool) $get('_blocked_by_open_audit')),
 
@@ -239,6 +230,31 @@ final class InventoryAuditExpressAction
 
             $action->halt();
         }
+    }
+
+    /**
+     * Sucursal preseleccionada: solo cuando el usuario trabaja con una única sucursal. Con varias
+     * (gerentes, administradores) no se adivina: antes se tomaba su sucursal base y el ajuste caía
+     * en otra sucursal distinta a la que estaba contando.
+     */
+    public static function defaultBranchId(mixed $user): ?int
+    {
+        if (! $user instanceof User || $user->isAdministrator()) {
+            return null;
+        }
+
+        $ids = $user->restrictedBranchIdsForQueries();
+
+        return count($ids) === 1 ? (int) $ids[0] : null;
+    }
+
+    private static function branchName(int $branchId): string
+    {
+        if ($branchId <= 0) {
+            return '—';
+        }
+
+        return (string) (Branch::query()->whereKey($branchId)->value('name') ?? 'Sucursal #'.$branchId);
     }
 
     private static function clearProductSelection(Set $set): void

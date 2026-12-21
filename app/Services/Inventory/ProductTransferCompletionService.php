@@ -212,6 +212,8 @@ final class ProductTransferCompletionService
                         $toInv->created_by = $actor;
                     }
 
+                    self::carryCostToDestination($toInv, $fromInv, $product);
+
                     $toInv->updated_by = $actor;
                     $toInv->quantity = round((float) $toInv->quantity + $qty, 3);
                     $toInv->last_movement_at = now();
@@ -318,6 +320,34 @@ final class ProductTransferCompletionService
                 ProductTransferSaleAuditLogger::logCompleted($locked->fresh(), $user, (int) $sale->id);
             }
         });
+    }
+
+    /**
+     * La ficha destino recibe un costo cuando no tiene uno propio (nueva, o creada por un traslado
+     * anterior con costo 0). Con el costo, el modelo recalcula IVA y precios de venta con el margen de
+     * la sucursal destino ({@see Inventory::syncFinancialSnapshotFromRelatedProductAndCost()}); sin
+     * esto la ficha quedaba con costo y precios en 0. Un costo ya cargado en destino no se toca.
+     *
+     * Primero el costo del producto (el mismo con que la caja calcula hoy el precio de una ficha sin
+     * costo, así el precio cobrado no salta), y si no tiene, el de la ficha de origen.
+     */
+    public static function carryCostToDestination(Inventory $destination, Inventory $origin, Product $product): void
+    {
+        if ($destination->exists && (float) ($destination->cost_price ?? 0) > 0.0) {
+            return;
+        }
+
+        $cost = (float) ($product->cost_price ?? 0);
+
+        if ($cost <= 0.0) {
+            $cost = (float) ($origin->cost_price ?? 0);
+        }
+
+        if ($cost <= 0.0) {
+            return;
+        }
+
+        $destination->cost_price = round($cost, 8);
     }
 
     private function uniqueSaleNumber(): string

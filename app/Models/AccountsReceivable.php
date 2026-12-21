@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Support\Finance\AccountsReceivableStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class AccountsReceivable extends Model
 {
@@ -86,5 +87,13 @@ class AccountsReceivable extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
+    }
+
+    /**
+     * @return HasMany<AccountsReceivableCollection, $this>
+     */
+    public function collections(): HasMany
+    {
+        return $this->hasMany(AccountsReceivableCollection::class)->orderBy('id');
     }
 }

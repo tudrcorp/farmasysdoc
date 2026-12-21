@@ -717,6 +717,7 @@ class AccountsPayablesTable
 
         return Purchase::query()
             ->where('supplier_invoice_number', $invoiceNumber)
+            ->holdingSupplierDocumentFirst()
             ->latest('id')
             ->first();
     }

@@ -8,6 +8,7 @@ use App\Services\Inventory\InventoryLotBalanceSyncService;
 use App\Support\Purchases\LotExpirationMonthYear;
 use App\Support\Purchases\PurchaseDocumentTotals;
 use Database\Factories\PurchaseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,6 +26,18 @@ class Purchase extends Model
      * Valor temporal único en INSERT; en {@see static::created} se sustituye por {@see self::composeAutoPurchaseNumber()}.
      */
     public const PENDING_PURCHASE_NUMBER_PREFIX = '__tmp_oc_';
+
+    /**
+     * Estados que liberan el N° de factura y el N° de control del proveedor: una compra anulada o
+     * cancelada no movió (o ya revirtió) inventario y deuda, así que la factura se puede volver a cargar.
+     * La columna generada `active_supplier_invoice_number` (índice único con supplier_id) usa esta misma lista.
+     *
+     * @var list<PurchaseStatus>
+     */
+    public const SUPPLIER_DOCUMENT_RELEASING_STATUSES = [
+        PurchaseStatus::Annulled,
+        PurchaseStatus::Cancelled,
+    ];
 
     protected static function booted(): void
     {
@@ -97,6 +110,31 @@ class Purchase extends Model
         'created_by',
         'updated_by',
     ];
+
+    /**
+     * Compras que ocupan su N° de factura / control (todas menos las anuladas o canceladas).
+     *
+     * @param  Builder<Purchase>  $query
+     */
+    public function scopeHoldingSupplierDocument(Builder $query): void
+    {
+        $query->whereNotIn('status', array_map(
+            fn (PurchaseStatus $status): string => $status->value,
+            self::SUPPLIER_DOCUMENT_RELEASING_STATUSES,
+        ));
+    }
+
+    /**
+     * Al buscar una compra por N° de factura puede haber una anulada y su recarga: primero la vigente.
+     *
+     * @param  Builder<Purchase>  $query
+     */
+    public function scopeHoldingSupplierDocumentFirst(Builder $query): void
+    {
+        $statuses = array_map(fn (PurchaseStatus $status): string => $status->value, self::SUPPLIER_DOCUMENT_RELEASING_STATUSES);
+
+        $query->orderByRaw('CASE WHEN status IN ('.implode(', ', array_fill(0, count($statuses), '?')).') THEN 1 ELSE 0 END', $statuses);
+    }
 
     /**
      * @return array<string, string>

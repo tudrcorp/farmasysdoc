@@ -101,7 +101,7 @@ class PurchaseForm
                                     ->prefixIcon(Heroicon::DocumentText)
                                     ->required()
                                     ->disabled(fn (Get $get): bool => blank($get('supplier_id')))
-                                    ->helperText('Único por proveedor: no puede repetirse para el mismo RIF/proveedor.')
+                                    ->helperText('Único por proveedor: no puede repetirse para el mismo RIF/proveedor, salvo que la compra anterior esté anulada o cancelada.')
                                     ->rules([
                                         fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
                                             $supplierId = $get('supplier_id');
@@ -113,10 +113,11 @@ class PurchaseForm
                                                 return;
                                             }
                                             if (Purchase::query()
+                                                ->holdingSupplierDocument()
                                                 ->where('supplier_id', (int) $supplierId)
                                                 ->where('supplier_invoice_number', $normalized)
                                                 ->exists()) {
-                                                $fail('Ya existe una compra con este número de factura para el proveedor seleccionado.');
+                                                $fail('Ya existe una compra vigente con este número de factura para el proveedor seleccionado. Solo se puede repetir si esa compra está anulada o cancelada.');
                                             }
                                         },
                                     ]),
@@ -128,7 +129,7 @@ class PurchaseForm
                                     ->maxLength(255)
                                     ->prefixIcon(Heroicon::FingerPrint)
                                     ->disabled(fn (Get $get): bool => blank($get('supplier_id')))
-                                    ->helperText('Si lo indica, debe ser único para el mismo proveedor (no puede coincidir con otra compra de ese proveedor).')
+                                    ->helperText('Si lo indica, debe ser único para el mismo proveedor (no puede coincidir con otra compra vigente de ese proveedor; las anuladas o canceladas no cuentan).')
                                     ->rules([
                                         fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
                                             $supplierId = $get('supplier_id');
@@ -140,10 +141,11 @@ class PurchaseForm
                                                 return;
                                             }
                                             if (Purchase::query()
+                                                ->holdingSupplierDocument()
                                                 ->where('supplier_id', (int) $supplierId)
                                                 ->where('supplier_control_number', $normalized)
                                                 ->exists()) {
-                                                $fail('Ya existe una compra con este número de control para el proveedor seleccionado.');
+                                                $fail('Ya existe una compra vigente con este número de control para el proveedor seleccionado. Solo se puede repetir si esa compra está anulada o cancelada.');
                                             }
                                         },
                                     ]),

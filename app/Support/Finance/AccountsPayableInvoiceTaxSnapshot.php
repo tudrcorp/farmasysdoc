@@ -258,6 +258,7 @@ final class AccountsPayableInvoiceTaxSnapshot
         return Purchase::query()
             ->with(['purchaseBook', 'supplier'])
             ->where('supplier_invoice_number', $invoiceNumber)
+            ->holdingSupplierDocumentFirst()
             ->latest('id')
             ->first();
     }

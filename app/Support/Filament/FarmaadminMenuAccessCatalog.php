@@ -78,11 +78,12 @@ class FarmaadminMenuAccessCatalog
             'otp_self_apply' => ['label' => 'Usar OTP automática (sin esperar autorización)', 'route_name_fragment' => '__permission_otp_self_apply__', 'group' => 'Configuración'],
             'bdv_conciliations' => ['label' => 'Conciliaciones BDV', 'route_name_fragment' => 'resources.conciliation-bdvs.', 'group' => 'Configuración'],
             'api_clients' => ['label' => 'Clientes API', 'route_name_fragment' => 'resources.api-clients.', 'group' => 'Configuración'],
-            'fiscal_company_settings' => ['label' => 'Datos fiscales de la empresa', 'route_name_fragment' => 'pages.manage-fiscal-company-settings', 'group' => 'Configuración'],
-            'financial_settings' => ['label' => 'Administración financiera', 'route_name_fragment' => 'pages.manage-financial-settings', 'group' => 'Configuración'],
+            'fiscal_company_settings' => ['label' => 'Datos fiscales de la empresa', 'route_name_fragment' => 'pages.datos-fiscales-empresa', 'group' => 'Configuración'],
+            'financial_settings' => ['label' => 'Administración financiera', 'route_name_fragment' => 'pages.administracion-financiera', 'group' => 'Configuración'],
             'whatsapp_agent_settings' => ['label' => 'Asistente WhatsApp (configuración)', 'route_name_fragment' => 'pages.asistente-whatsapp', 'group' => 'Configuración'],
             'petty_cash' => ['label' => 'Caja chica', 'route_name_fragment' => 'resources.petty-cash-funds.', 'group' => 'Configuración'],
             'cashier_shift_access' => ['label' => 'Acceso cajeros (turno)', 'route_name_fragment' => 'pages.acceso-cajeros-turno', 'group' => 'Configuración'],
+            'farma_express_cost_structures' => ['label' => 'Estructura de costos Express', 'route_name_fragment' => 'resources.farma-express-cost-structures.', 'group' => 'Configuración'],
             'bdv_playground' => ['label' => 'BDV — APIs (pruebas)', 'route_name_fragment' => 'pages.bdv-conciliation-playground', 'group' => 'Configuración'],
             'hr_org_chart' => ['label' => 'Organigrama', 'route_name_fragment' => 'pages.organigrama', 'group' => 'Recursos Humanos'],
             'hr_employees' => ['label' => 'Empleados', 'route_name_fragment' => 'resources.hr.employees.', 'group' => 'Recursos Humanos'],
@@ -109,7 +110,7 @@ class FarmaadminMenuAccessCatalog
             'marketing_utm_links' => ['label' => 'UTM links de marketing', 'route_name_fragment' => 'resources.marketing.utm-links.marketing-utm-links.', 'group' => 'Marketing'],
             'ai_agent' => ['label' => 'Agente IA', 'route_name_fragment' => 'pages.agente-ia', 'group' => 'Reportes'],
             'system_reports' => ['label' => 'Reportes del sistema', 'route_name_fragment' => 'pages.reportes-del-sistema', 'group' => 'Reportes'],
-            'financial_report' => ['label' => 'Reporte financiero', 'route_name_fragment' => 'reporteria.reporte-financiero', 'group' => 'Operaciones'],
+            'financial_report' => ['label' => 'Reporte financiero', 'route_name_fragment' => 'reporteria.pages.reporte-financiero', 'group' => 'Operaciones'],
         ];
     }
 
@@ -164,6 +165,10 @@ class FarmaadminMenuAccessCatalog
         return array_keys(self::items());
     }
 
+    /**
+     * Permiso que controla una ruta del panel. Gana la coincidencia más exacta: así
+     * «sales-vat-retentions» no se confunde con «sales», ni «products.edit» con «products».
+     */
     public static function resolveMenuKeyByRouteName(?string $routeName): ?string
     {
         if (! is_string($routeName) || $routeName === '') {
@@ -174,15 +179,31 @@ class FarmaadminMenuAccessCatalog
             return 'dashboard';
         }
 
+        $bestKey = null;
+        $bestScore = -1;
+
         foreach (self::items() as $key => $item) {
             $fragment = (string) $item['route_name_fragment'];
+
+            if ($fragment === '' || str_starts_with($fragment, '__')) {
+                continue;
+            }
+
+            // Coincidencia por segmentos completos del nombre de ruta (separados por punto).
             $baseFragment = rtrim($fragment, '.');
 
-            if (str_contains($routeName, $fragment) || ($baseFragment !== '' && str_contains($routeName, $baseFragment))) {
-                return $key;
+            if ($baseFragment === '' || preg_match('/(^|\.)'.preg_quote($baseFragment, '/').'(\.|$)/', $routeName) !== 1) {
+                continue;
+            }
+
+            $score = strlen($baseFragment);
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestKey = $key;
             }
         }
 
-        return null;
+        return $bestKey;
     }
 }

@@ -679,7 +679,9 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
         }
 
         // Quien usa la caja (menú «Ventas») ve también sus ventas por convenio: llega a la nota de entrega al cerrar la venta.
-        return $menuKey === 'partner_agreement_sales' && in_array('sales', $allowed, true);
+        // Retenciones IVA (clientes) se controlaba por error con «Ventas»: quien tiene Ventas la conserva, y
+        // ahora también se puede dar sola con su propio permiso.
+        return in_array($menuKey, ['partner_agreement_sales', 'sales_vat_retentions'], true) && in_array('sales', $allowed, true);
     }
 
     /**

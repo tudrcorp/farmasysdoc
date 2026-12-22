@@ -56,7 +56,10 @@ class EditRol extends EditRecord
         $this->pendingBranchIdsForSync = self::branchIdsToSync($data);
         $data = Rol::stripBranchIdsFromData($data);
 
-        return RolForm::collapseGroupedPermissions($data);
+        $record = $this->getRecord();
+        $previous = $record instanceof Rol && is_array($record->allowed_menu_items) ? $record->allowed_menu_items : null;
+
+        return RolForm::collapseGroupedPermissions($data, $previous);
     }
 
     protected function afterSave(): void

@@ -14,21 +14,10 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Str;
 
 class RolForm
 {
-    /**
-     * @var array<string, string>
-     */
-    private const GROUP_STATE_PATHS = [
-        'menu_group_general' => 'General',
-        'menu_group_operaciones' => 'Operaciones',
-        'menu_group_aliados' => 'Aliados Comerciales',
-        'menu_group_inventario' => 'Inventario',
-        'menu_group_configuracion' => 'Configuración',
-        'menu_group_marketing' => 'Marketing',
-    ];
-
     /**
      * @var array<string, array{description: string, icon: Heroicon}>
      */
@@ -57,7 +46,45 @@ class RolForm
             'description' => 'Campañas, contenidos y segmentación.',
             'icon' => Heroicon::Megaphone,
         ],
+        'Compras y Cuentas por pagar' => [
+            'description' => 'Compras, proveedores, cuentas por pagar, libros y retenciones.',
+            'icon' => Heroicon::ShoppingCart,
+        ],
+        'Ventas y Facturación' => [
+            'description' => 'Clientes, libro de ventas y reportes X / Z.',
+            'icon' => Heroicon::DocumentText,
+        ],
+        'Recursos Humanos' => [
+            'description' => 'Empleados, nómina, reclutamiento, capacitaciones y egresos.',
+            'icon' => Heroicon::UserGroup,
+        ],
+        'Reportes' => [
+            'description' => 'Reportes del sistema y agente IA.',
+            'icon' => Heroicon::ChartBar,
+        ],
     ];
+
+    /**
+     * Permisos que no se asignan desde la ficha del rol: el inicio lo ven todos, y metas de
+     * ventas y la gestión de roles son solo del administrador.
+     */
+    private const NOT_ASSIGNABLE = ['dashboard', 'branch_sales_goals', 'roles'];
+
+    /**
+     * Un grupo por cada grupo del catálogo: un grupo nuevo aparece solo y ninguno queda oculto.
+     *
+     * @return array<string, string> ruta del estado => grupo
+     */
+    public static function groupStatePaths(): array
+    {
+        $paths = [];
+
+        foreach (FarmaadminMenuAccessCatalog::groups() as $group) {
+            $paths['menu_group_'.Str::slug($group, '_')] = $group;
+        }
+
+        return $paths;
+    }
 
     public static function configure(Schema $schema): Schema
     {
@@ -155,7 +182,7 @@ class RolForm
 
         $roleName = (string) ($data['name'] ?? '');
 
-        foreach (self::GROUP_STATE_PATHS as $statePath => $group) {
+        foreach (self::groupStatePaths() as $statePath => $group) {
             $groupKeys = array_keys(self::assignableOptionsForGroup($group, $roleName));
             $data[$statePath] = array_values(array_intersect($allowed, $groupKeys));
         }
@@ -167,27 +194,41 @@ class RolForm
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    public static function collapseGroupedPermissions(array $data): array
+    /**
+     * Junta lo marcado en todos los grupos. Lo que el rol ya tenía y no se puede marcar en la
+     * ficha (p. ej. permisos solo de administrador o que dependen del nombre del rol) se
+     * conserva: guardar un rol nunca quita permisos que no estaban en pantalla.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  list<string>|null  $previous  permisos que el rol tenía antes de editarlo
+     * @return array<string, mixed>
+     */
+    public static function collapseGroupedPermissions(array $data, ?array $previous = null): array
     {
         if (strtoupper((string) ($data['name'] ?? '')) === 'ADMINISTRADOR') {
             $data['allowed_menu_items'] = User::defaultAllowedMenuItems();
         } else {
             $resolved = [];
+            $assignable = [];
+            $roleName = (string) ($data['name'] ?? '');
 
-            foreach (array_keys(self::GROUP_STATE_PATHS) as $statePath) {
+            foreach (self::groupStatePaths() as $statePath => $group) {
+                $assignable = [...$assignable, ...array_keys(self::assignableOptionsForGroup($group, $roleName))];
                 $selected = $data[$statePath] ?? [];
 
                 if (! is_array($selected)) {
                     continue;
                 }
 
-                $resolved = [...$resolved, ...$selected];
+                $resolved = [...$resolved, ...array_map('strval', $selected)];
             }
 
-            $data['allowed_menu_items'] = array_values(array_unique($resolved));
+            $kept = array_diff(array_map('strval', $previous ?? []), $assignable);
+
+            $data['allowed_menu_items'] = array_values(array_unique([...$resolved, ...$kept]));
         }
 
-        foreach (array_keys(self::GROUP_STATE_PATHS) as $statePath) {
+        foreach (array_keys(self::groupStatePaths()) as $statePath) {
             unset($data[$statePath]);
         }
 
@@ -201,7 +242,12 @@ class RolForm
     {
         $cards = [];
 
-        foreach (self::GROUP_STATE_PATHS as $statePath => $group) {
+        foreach (self::groupStatePaths() as $statePath => $group) {
+            // «General» solo tiene el inicio, que ven todos: no se muestra un grupo vacío.
+            if (FarmaadminMenuAccessCatalog::optionsForGroup($group) === [] || array_diff(array_keys(FarmaadminMenuAccessCatalog::optionsForGroup($group)), self::NOT_ASSIGNABLE) === []) {
+                continue;
+            }
+
             $meta = self::GROUP_META[$group] ?? null;
 
             $cards[] = Section::make($group)
@@ -215,6 +261,9 @@ class RolForm
                             (string) ($get('name') ?? ''),
                         ))
                         ->columns(1)
+                        ->searchable()
+                        ->searchPrompt('Buscar módulo…')
+                        ->noSearchResultsMessage('Ningún módulo de este grupo coincide.')
                         ->bulkToggleable()
                         ->gridDirection('row')
                         ->helperText('Marca solo los módulos que este rol puede ver en el menú.')
@@ -240,7 +289,9 @@ class RolForm
     {
         $options = FarmaadminMenuAccessCatalog::optionsForGroup($group);
 
-        unset($options['dashboard'], $options['branch_sales_goals']);
+        foreach (self::NOT_ASSIGNABLE as $key) {
+            unset($options[$key]);
+        }
 
         if (! User::roleNameMayAssignSalesVoidPermission($roleName)) {
             unset($options['sales_void']);

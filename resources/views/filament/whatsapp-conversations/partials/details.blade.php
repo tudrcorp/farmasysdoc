@@ -154,6 +154,109 @@
         @endif
     </section>
 
+    {{-- Expediente (solo casos derivados desde Sol2 / Sol3) --}}
+    @php $record = $this->customerRecordSummary; @endphp
+    @if ($record !== null)
+        @php
+            $hasAddress = $record['addresses'] !== [];
+            $allergic = collect($record['patients'])->filter(fn ($patient) => filled($patient['allergies']));
+            $chip = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset';
+            $ok = 'bg-teal-50 text-teal-800 ring-teal-600/20 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/20';
+            $missing = 'bg-gray-50 text-gray-600 ring-gray-500/20 dark:bg-white/5 dark:text-gray-400 dark:ring-white/10';
+            $bad = 'bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-400/20';
+            $warn = 'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-400/20';
+        @endphp
+        <section class="flex flex-col gap-2 rounded-2xl bg-gray-50 p-3 ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10" aria-label="Expediente del cliente">
+            <div class="flex min-h-8 flex-wrap items-center justify-between gap-2">
+                <h3 class="{{ $sectionTitle }} flex items-center gap-1.5">
+                    <x-filament::icon icon="heroicon-m-folder-open" class="h-4 w-4" />
+                    Expediente · {{ \App\Services\WhatsappAgent\WhatsappCustomerRecords::lineLabel($conversation) }}
+                </h3>
+                <div class="flex items-center gap-1">
+                    {{ $this->recordPatientAction }}
+                    {{ $this->uploadRecordDocumentAction }}
+                </div>
+            </div>
+
+            <p class="text-xs text-gray-600 dark:text-gray-400">Lo que ya entregó el cliente. Pida solo lo que falta o lo vencido.</p>
+
+            <div class="flex flex-wrap gap-1.5">
+                <span class="{{ $chip }} {{ $record['has_id_card'] ? $ok : $missing }}">
+                    <x-filament::icon :icon="$record['has_id_card'] ? 'heroicon-m-check' : 'heroicon-m-minus'" class="h-3 w-3" /> Cédula
+                </span>
+                @if ($record['valid_recipe'])
+                    <span class="{{ $chip }} {{ $ok }}"><x-filament::icon icon="heroicon-m-check" class="h-3 w-3" /> Récipe vigente{{ $record['valid_recipe']['until'] ? ' hasta '.$record['valid_recipe']['until'] : '' }}</span>
+                @elseif ($record['expired_recipe'])
+                    <span class="{{ $chip }} {{ $bad }}"><x-filament::icon icon="heroicon-m-exclamation-triangle" class="h-3 w-3" /> Récipe vencido{{ $record['expired_recipe']['until'] ? ' el '.$record['expired_recipe']['until'] : '' }}</span>
+                @else
+                    <span class="{{ $chip }} {{ $missing }}"><x-filament::icon icon="heroicon-m-minus" class="h-3 w-3" /> Sin récipe</span>
+                @endif
+                <span class="{{ $chip }} {{ $hasAddress ? $ok : $missing }}">
+                    <x-filament::icon :icon="$hasAddress ? 'heroicon-m-check' : 'heroicon-m-minus'" class="h-3 w-3" /> Dirección
+                </span>
+                @foreach ($allergic as $patient)
+                    <span class="{{ $chip }} {{ $warn }}" title="Alergias de {{ $patient['name'] }}">
+                        <x-filament::icon icon="heroicon-m-exclamation-triangle" class="h-3 w-3" />
+                        {{ $patient['is_holder'] ? 'Alergia' : \Illuminate\Support\Str::before($patient['name'], ' ') }}: {{ \Illuminate\Support\Str::limit($patient['allergies'], 40) }}
+                    </span>
+                @endforeach
+            </div>
+
+            @if ($record['patients'] !== [])
+                <ul class="flex flex-col gap-1.5">
+                    @foreach ($record['patients'] as $patient)
+                        <li class="rounded-xl bg-white px-2.5 py-2 text-[13px] ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                            <span class="font-semibold text-gray-950 dark:text-white">{{ $patient['name'] }}</span>
+                            <span class="text-xs text-gray-600 dark:text-gray-400">· {{ $patient['relationship'] }}{{ $patient['age'] !== null ? ' · '.$patient['age'].' años' : '' }}</span>
+                            @if (filled($patient['conditions']))
+                                <span class="block text-xs text-gray-700 dark:text-gray-300">Condiciones: {{ $patient['conditions'] }}</span>
+                            @endif
+                            @if (filled($patient['usual_treatment']))
+                                <span class="block text-xs text-gray-700 dark:text-gray-300">Tratamiento: {{ $patient['usual_treatment'] }}</span>
+                            @endif
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+
+            @if ($record['addresses'] !== [])
+                <div class="flex flex-col gap-1">
+                    <span class="{{ $label }}">Direcciones guardadas</span>
+                    @foreach ($record['addresses'] as $address)
+                        <span class="text-[13px] text-gray-800 dark:text-gray-200">
+                            <x-filament::icon icon="heroicon-m-map-pin" class="inline h-3.5 w-3.5 text-gray-500" />
+                            {{ $address['summary'] }}{{ $address['recipient'] ? ' · Recibe: '.$address['recipient'] : '' }}
+                        </span>
+                    @endforeach
+                </div>
+            @endif
+
+            @if ($record['documents'] !== [])
+                <div class="flex flex-col gap-1">
+                    <span class="{{ $label }}">Documentos ({{ $record['documents_total'] }})</span>
+                    @foreach ($record['documents'] as $document)
+                        <a href="{{ \Illuminate\Support\Facades\URL::temporarySignedRoute('whatsapp-agent.record-document', now()->addMinutes(\App\Models\WhatsappRecordDocument::LINK_MINUTES), ['document' => $document['id']]) }}"
+                           target="_blank" rel="noopener"
+                           class="flex items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] hover:bg-white dark:hover:bg-white/10">
+                            <x-filament::icon :icon="$document['icon']" class="h-4 w-4 shrink-0 text-gray-500" />
+                            <span class="min-w-0 flex-1 truncate text-gray-900 dark:text-gray-100">{{ $document['title'] }}{{ $document['patient'] ? ' · '.$document['patient'] : '' }}</span>
+                            <span @class(['shrink-0 text-[11px]', 'font-semibold text-red-700 dark:text-red-300' => $document['expired'], 'text-gray-500' => ! $document['expired']])>
+                                {{ $document['expired'] ? 'Vencido' : ($document['valid_until'] ? 'Hasta '.$document['valid_until'] : $document['date']) }}
+                            </span>
+                        </a>
+                    @endforeach
+                </div>
+            @elseif (! $record['exists'])
+                <p class="text-xs text-gray-600 dark:text-gray-400">Todavía no hay expediente. Se crea solo al guardar el primer documento, paciente o pedido con delivery.</p>
+            @endif
+
+            @if ($record['exists'] && \App\Filament\Resources\WhatsappCustomerRecords\WhatsappCustomerRecordResource::canViewAny())
+                <a href="{{ \App\Filament\Resources\WhatsappCustomerRecords\WhatsappCustomerRecordResource::getUrl('view', ['record' => $record['record_id']]) }}" target="_blank" rel="noopener"
+                   class="text-[13px] font-semibold text-teal-800 hover:underline dark:text-teal-300">Ver expediente completo →</a>
+            @endif
+        </section>
+    @endif
+
     {{-- Productos --}}
     <section class="flex flex-col gap-2">
         <div class="flex min-h-8 items-center justify-between gap-2">

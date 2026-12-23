@@ -28,6 +28,7 @@ class WhatsappContact extends Model
         'document_type',
         'document_number',
         'client_id',
+        'whatsapp_customer_record_id',
         'client_data_mismatch',
         'client_data_mismatch_note',
         'last_message_at',
@@ -42,6 +43,16 @@ class WhatsappContact extends Model
             'client_data_mismatch' => 'boolean',
             'last_message_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Expediente de la persona (documentos, pacientes y direcciones).
+     *
+     * @return BelongsTo<WhatsappCustomerRecord, $this>
+     */
+    public function customerRecord(): BelongsTo
+    {
+        return $this->belongsTo(WhatsappCustomerRecord::class, 'whatsapp_customer_record_id');
     }
 
     /**

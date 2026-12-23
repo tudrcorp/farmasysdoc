@@ -312,6 +312,8 @@ final class WhatsappConversationConverter
             user: $analyst,
         );
 
+        app(WhatsappCustomerRecords::class)->rememberAddress($conversation, $analyst);
+
         return $order;
     }
 

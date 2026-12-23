@@ -4,6 +4,7 @@ namespace App\Filament\Resources\WhatsappConversations\Actions;
 
 use App\Enums\VenezuelanPagoMovilBank;
 use App\Enums\WhatsappConversationHandler;
+use App\Enums\WhatsappConversationStatus;
 use App\Enums\WhatsappFulfillmentType;
 use App\Enums\WhatsappMessageAuthor;
 use App\Models\Branch;
@@ -61,7 +62,9 @@ final class WhatsappConversationActions
             ->icon(Heroicon::HandRaised)
             ->color('primary')
             ->visible(fn (WhatsappConversation $record): bool => $record->isOpen()
-                && ($record->isHandledByAgent() || (int) $record->assigned_user_id !== (int) Auth::id()))
+                && ($record->isHandledByAgent()
+                    || (int) $record->assigned_user_id !== (int) Auth::id()
+                    || in_array($record->status, WhatsappConversationStatus::awaitingAnalyst(), true)))
             ->requiresConfirmation()
             ->modalDescription('Desde ahora usted responde al cliente y el asistente deja de escribir en esta conversación.')
             ->action(self::run(fn (WhatsappConversation $record, User $user) => app(WhatsappConversationWorkflow::class)->take($record, $user), 'Conversación tomada'));

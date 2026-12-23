@@ -50,6 +50,7 @@ use App\Http\Controllers\Shop\ShopManifestController;
 use App\Http\Controllers\StorefrontCheckoutController;
 use App\Http\Controllers\StorefrontHomeController;
 use App\Http\Controllers\WhatsappAgent\WhatsappMessageMediaController;
+use App\Http\Controllers\WhatsappAgent\WhatsappRecordDocumentController;
 use App\Http\Middleware\EnsureSystemReportsAccess;
 use App\Livewire\EmployeePortal\AbsenceRequestForm;
 use App\Livewire\EmployeePortal\Account;
@@ -191,6 +192,9 @@ Route::middleware(['auth'])->group(function (): void {
         ->name('ai-agent.report');
     Route::get('whatsapp/mensajes/{message}/archivo', WhatsappMessageMediaController::class)
         ->name('whatsapp-agent.message-media');
+    Route::get('whatsapp/expedientes/documentos/{document}', WhatsappRecordDocumentController::class)
+        ->middleware('signed')
+        ->name('whatsapp-agent.record-document');
 });
 
 Route::middleware(['auth'])->prefix('geo')->name('geo.')->group(function (): void {

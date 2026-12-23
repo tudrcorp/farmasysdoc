@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsappAgent;
 
+use App\Enums\WhatsappConversationEventType;
 use App\Enums\WhatsappConversationHandler;
 use App\Enums\WhatsappConversationStatus;
 use App\Enums\WhatsappFulfillmentType;
@@ -30,7 +31,7 @@ final class WhatsappConversationWorkflow
     /**
      * El analista toma la conversación: desde ahora el asistente deja de responder.
      */
-    public function take(WhatsappConversation $conversation, User $analyst): void
+    public function take(WhatsappConversation $conversation, User $analyst, string $source = 'bandeja'): void
     {
         $this->assertOpen($conversation);
 
@@ -42,6 +43,7 @@ final class WhatsappConversationWorkflow
 
         $this->systemNote($conversation, $analyst->name.' tomó la conversación.');
         $this->audit('whatsapp_conversation_taken', 'WhatsApp · Conversación tomada por '.$analyst->name, $conversation, $analyst);
+        WhatsappConversationEventLogger::record($conversation->getKey(), WhatsappConversationEventType::Taken, $analyst, $source);
     }
 
     /**
@@ -59,6 +61,7 @@ final class WhatsappConversationWorkflow
 
         $this->systemNote($conversation, $actor->name.' asignó la conversación a '.$assignee->name.'.');
         $this->audit('whatsapp_conversation_assigned', 'WhatsApp · Conversación asignada a '.$assignee->name, $conversation, $actor);
+        WhatsappConversationEventLogger::record($conversation->getKey(), WhatsappConversationEventType::Assigned, $actor, 'bandeja', (int) $assignee->getKey());
         $this->notifier->conversationAssigned($conversation, $assignee, $actor);
     }
 
@@ -66,7 +69,7 @@ final class WhatsappConversationWorkflow
     {
         $this->assertOpen($conversation);
 
-        if ($conversation->isHandledByAgent() || (int) $conversation->assigned_user_id !== (int) $analyst->getKey()) {
+        if ($this->mustTakeBeforeReplying($conversation, $analyst)) {
             $this->take($conversation, $analyst);
         }
 
@@ -83,7 +86,7 @@ final class WhatsappConversationWorkflow
     ): WhatsappMessage {
         $this->assertOpen($conversation);
 
-        if ($conversation->isHandledByAgent() || (int) $conversation->assigned_user_id !== (int) $analyst->getKey()) {
+        if ($this->mustTakeBeforeReplying($conversation, $analyst)) {
             $this->take($conversation, $analyst);
         }
 
@@ -112,6 +115,7 @@ final class WhatsappConversationWorkflow
 
         $this->systemNote($conversation, $analyst->name.' devolvió la conversación al asistente.'.(filled($note) ? ' Nota: '.trim((string) $note) : ''));
         $this->audit('whatsapp_conversation_returned', 'WhatsApp · Conversación devuelta al asistente', $conversation, $analyst);
+        WhatsappConversationEventLogger::record($conversation->getKey(), WhatsappConversationEventType::Returned, $analyst, 'bandeja', reason: $note);
     }
 
     /**
@@ -153,6 +157,7 @@ final class WhatsappConversationWorkflow
         ])->save();
 
         $this->systemNote($conversation, 'Sin respuesta del analista en '.$idleMinutes.' min: el asistente retomó la conversación.');
+        WhatsappConversationEventLogger::record($conversation->getKey(), WhatsappConversationEventType::Returned, null, 'sistema', $analyst instanceof User ? (int) $analyst->getKey() : null, 'Sin respuesta del analista en '.$idleMinutes.' min');
 
         if ($analyst instanceof User) {
             $this->notifier->conversationReturnedForIdle($conversation, $analyst, $idleMinutes);
@@ -173,6 +178,7 @@ final class WhatsappConversationWorkflow
 
         $this->systemNote($conversation, $analyst->name.' cerró la conversación: '.trim($reason));
         $this->audit('whatsapp_conversation_closed', 'WhatsApp · Conversación cerrada: '.mb_substr(trim($reason), 0, 120), $conversation, $analyst);
+        WhatsappConversationEventLogger::record($conversation->getKey(), WhatsappConversationEventType::Closed, $analyst, 'bandeja', reason: $reason);
     }
 
     /**
@@ -227,6 +233,17 @@ final class WhatsappConversationWorkflow
         ])->save();
 
         $this->audit('whatsapp_prescription_validated', 'WhatsApp · Récipe validado por '.$analyst->name, $reading->conversation, $analyst);
+    }
+
+    /**
+     * Responder toma la conversación si la atendía el asistente, si es de otro analista o si todavía
+     * esperaba a que alguien la tomara (por ejemplo, un caso que le derivaron).
+     */
+    private function mustTakeBeforeReplying(WhatsappConversation $conversation, User $analyst): bool
+    {
+        return $conversation->isHandledByAgent()
+            || (int) $conversation->assigned_user_id !== (int) $analyst->getKey()
+            || in_array($conversation->status, WhatsappConversationStatus::awaitingAnalyst(), true);
     }
 
     private function assertOpen(WhatsappConversation $conversation): void

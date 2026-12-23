@@ -22,6 +22,7 @@ use App\Http\Middleware\EnsureFarmaadminMenuAccess;
 use App\Http\Middleware\LogInventoryAuditLivewireRequest;
 use App\Livewire\Filament\FarmadocDatabaseNotifications;
 use App\Models\User;
+use App\Services\WhatsappAgent\WhatsappIncomingCases;
 use App\Support\Filament\FarmaadminDeliveryUserAccess;
 use App\Support\Filament\FarmaadminQuickShortcuts;
 use Filament\Facades\Filament;
@@ -153,6 +154,14 @@ class FarmaadminPanelProvider extends PanelProvider
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn (): string => view('filament.farmaadmin.components.notification-bell-script')->render(),
+            )
+            /** Aviso emergente de caso entrante de la bandeja WhatsApp (tomar, rechazar, derivar), en todas las páginas. */
+            ->renderHook(
+                PanelsRenderHook::BODY_END,
+                fn (): string => Filament::getCurrentPanel()?->getId() === 'farmaadmin'
+                    && WhatsappIncomingCases::receives(Auth::user() instanceof User ? Auth::user() : null)
+                    ? view('filament.farmaadmin.components.whatsapp-incoming-modal')->render()
+                    : '',
             )
             ->renderHook(
                 PanelsRenderHook::USER_MENU_BEFORE,

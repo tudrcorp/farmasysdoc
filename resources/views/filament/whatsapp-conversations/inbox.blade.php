@@ -423,7 +423,7 @@
                         </div>
                         <div class="2xl:hidden">
                             <x-filament-actions::group
-                                :actions="[$this->returnToAgentAction, $this->assignAction, $this->closeAction]"
+                                :actions="[$this->returnToAgentAction, $this->assignAction, $this->historyAction, $this->closeAction]"
                                 icon="heroicon-m-ellipsis-vertical"
                                 color="gray"
                                 tooltip="Más acciones"
@@ -432,7 +432,7 @@
                         </div>
                         <div class="hidden 2xl:block">
                             <x-filament-actions::group
-                                :actions="[$this->closeAction]"
+                                :actions="[$this->historyAction, $this->closeAction]"
                                 icon="heroicon-m-ellipsis-vertical"
                                 color="gray"
                                 tooltip="Más acciones"

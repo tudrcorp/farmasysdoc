@@ -681,6 +681,11 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
         // Quien usa la caja (menú «Ventas») ve también sus ventas por convenio: llega a la nota de entrega al cerrar la venta.
         // Retenciones IVA (clientes) se controlaba por error con «Ventas»: quien tiene Ventas la conserva, y
         // ahora también se puede dar sola con su propio permiso.
+        // Quien atiende la bandeja de WhatsApp ve los expedientes de sus clientes (no tiene que pedirlos otra vez).
+        if ($menuKey === 'whatsapp_customer_records' && in_array('whatsapp_inbox', $allowed, true)) {
+            return true;
+        }
+
         return in_array($menuKey, ['partner_agreement_sales', 'sales_vat_retentions'], true) && in_array('sales', $allowed, true);
     }
 

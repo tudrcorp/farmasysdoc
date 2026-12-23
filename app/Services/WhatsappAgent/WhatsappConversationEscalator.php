@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsappAgent;
 
+use App\Enums\WhatsappConversationEventType;
 use App\Enums\WhatsappConversationStatus;
 use App\Models\WhatsappConversation;
 use App\Services\Audit\AuditLogger;
@@ -54,6 +55,18 @@ final class WhatsappConversationEscalator
                 'reason' => $reason,
             ],
         );
+
+        if (! $alreadyWaiting) {
+            WhatsappConversationEventLogger::record(
+                $conversation->getKey(),
+                WhatsappConversationEventType::Escalated,
+                null,
+                'asistente',
+                reason: $reason,
+                meta: ['off_hours' => ! $withinHours],
+                dedupeKey: 'escalated:'.$conversation->getKey().':'.$conversation->escalated_at?->getTimestamp(),
+            );
+        }
 
         if (! $alreadyWaiting && $withinHours) {
             $this->notifier->conversationEscalated($conversation);

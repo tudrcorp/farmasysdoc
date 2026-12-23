@@ -88,6 +88,8 @@ final class WhatsappPrescriptionReadingRecorder
             $this->escalator->escalate($conversation->refresh(), Str::ucfirst(rtrim(implode('; ', $reasons), '.')).'.');
         }
 
+        app(WhatsappCustomerRecords::class)->fileRecipeReading($reading);
+
         return $reading;
     }
 

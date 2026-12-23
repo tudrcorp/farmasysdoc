@@ -6,6 +6,7 @@ use App\Enums\WhatsappConversationHandler;
 use App\Enums\WhatsappConversationStatus;
 use App\Enums\WhatsappFulfillmentType;
 use App\Enums\WhatsappMessageAuthor;
+use App\Support\WhatsappAgent\WhatsappInboxPulse;
 use Database\Factories\WhatsappConversationFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -139,6 +140,28 @@ class WhatsappConversation extends Model
     public function prescriptionReadings(): HasMany
     {
         return $this->hasMany(PrescriptionReading::class)->orderBy('id');
+    }
+
+    /**
+     * Bitácora de la bandeja: quién vio, tomó, rechazó o derivó el caso.
+     *
+     * @return HasMany<WhatsappConversationEvent, $this>
+     */
+    public function events(): HasMany
+    {
+        return $this->hasMany(WhatsappConversationEvent::class);
+    }
+
+    /**
+     * Un cambio de estado, de analista o de llegada mueve el aviso de caso entrante de los analistas.
+     */
+    protected static function booted(): void
+    {
+        static::saved(function (self $conversation): void {
+            if ($conversation->wasRecentlyCreated || $conversation->wasChanged(['status', 'assigned_user_id', 'handled_by', 'escalated_at', 'closed_at'])) {
+                WhatsappInboxPulse::bump();
+            }
+        });
     }
 
     /**

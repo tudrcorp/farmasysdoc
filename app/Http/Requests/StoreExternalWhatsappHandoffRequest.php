@@ -28,6 +28,7 @@ class StoreExternalWhatsappHandoffRequest extends FormRequest
             'document_number' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{5,10}$/'],
             'reason' => ['nullable', 'string', 'max:300'],
             'summary' => ['nullable', 'string', 'max:4000'],
+            'line' => ['nullable', 'string', 'regex:/^sol\d{1,2}$/i'],
         ];
     }
 

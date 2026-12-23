@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsappAgent;
 
+use App\Enums\WhatsappConversationEventType;
 use App\Enums\WhatsappConversationHandler;
 use App\Enums\WhatsappConversationStatus;
 use App\Enums\WhatsappMessageAuthor;
@@ -53,7 +54,7 @@ final class ExternalWhatsappHandoffReceiver
     public function __construct(private readonly WhatsappAnalystNotifier $notifier) {}
 
     /**
-     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null}  $data
+     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null, line?: string|null}  $data
      * @return array{conversation: WhatsappConversation, created: bool}
      */
     public function receive(array $data, ApiClient $client): array
@@ -90,6 +91,16 @@ final class ExternalWhatsappHandoffReceiver
             $conversation->getKey(),
             $conversation->contact?->displayName(),
             ['module' => 'whatsapp_agent', 'reference' => $data['reference'], 'api_client_id' => $client->getKey()],
+        );
+
+        WhatsappConversationEventLogger::record(
+            $conversation->getKey(),
+            WhatsappConversationEventType::Escalated,
+            null,
+            self::SOURCE,
+            reason: $conversation->escalation_reason,
+            meta: ['reference' => $data['reference'], 'off_hours' => (bool) $conversation->escalated_off_hours],
+            dedupeKey: 'escalated:'.$conversation->getKey().':sol2:'.$data['reference'],
         );
 
         if (! $conversation->escalated_off_hours) {
@@ -165,11 +176,13 @@ final class ExternalWhatsappHandoffReceiver
             throw $exception;
         }
 
+        app(WhatsappCustomerRecords::class)->fileSol2Attachment($message);
+
         return ['message' => $message, 'created' => true];
     }
 
     /**
-     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null}  $data
+     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null, line?: string|null}  $data
      */
     private function createHandoff(array $data, string $phone, string $marker): WhatsappConversation
     {
@@ -223,6 +236,7 @@ final class ExternalWhatsappHandoffReceiver
                 'stage' => 'enviado_analista',
                 WhatsappConversation::AGENT_LOCK_KEY => self::SOURCE,
                 'sol2_reference' => $data['reference'],
+                'sol_line' => filled($data['line'] ?? null) ? mb_strtolower((string) $data['line']) : (($conversation->state ?? [])['sol_line'] ?? null),
             ],
         ])->save();
 

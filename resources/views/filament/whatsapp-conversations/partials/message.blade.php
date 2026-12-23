@@ -121,6 +121,20 @@
                 <div class="text-[13px] text-gray-600 italic dark:text-gray-400">Sticker o mensaje no compatible</div>
             @endif
 
+            @if ($isCustomer && $mediaUrl && in_array($message->type, [WhatsappMessageType::Image, WhatsappMessageType::Document], true) && $this->canUseCustomerRecord())
+                @php $filedAs = $this->filedMessages[$message->id] ?? null; @endphp
+                <div class="-mx-0.5 mb-1 flex items-center">
+                    @if ($filedAs)
+                        <span class="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800 ring-1 ring-teal-600/20 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/20">
+                            <x-filament::icon icon="heroicon-m-folder" class="h-3 w-3" />
+                            En expediente · {{ $filedAs }}
+                        </span>
+                    @else
+                        {{ ($this->fileToRecordAction)(['message' => $message->id]) }}
+                    @endif
+                </div>
+            @endif
+
             @if (filled($message->body) && ! ($message->type === WhatsappMessageType::Document && $isCustomer && $mediaUrl))
                 <span class="break-words whitespace-pre-line">{{ $message->body }}</span>
             @endif

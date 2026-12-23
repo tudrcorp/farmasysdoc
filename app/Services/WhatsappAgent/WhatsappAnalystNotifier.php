@@ -78,6 +78,38 @@ final class WhatsappAnalystNotifier
     }
 
     /**
+     * Un compañero le derivó un caso desde el aviso emergente: además del aviso, queda en la campana.
+     */
+    public function conversationDerived(WhatsappConversation $conversation, User $target, User $actor, ?string $note = null): void
+    {
+        $this->send(
+            $target,
+            'WhatsApp: '.$actor->name.' le derivó un caso',
+            'Cliente: '.($conversation->contact?->displayName() ?? 'Cliente').'.'.(filled($note) ? ' Nota: '.mb_strimwidth((string) $note, 0, 140, '…') : ''),
+            $conversation,
+            'warning',
+        );
+    }
+
+    /**
+     * Todos los analistas rechazaron el caso: avisa a los administradores para que lo asignen.
+     */
+    public function allAnalystsDeclined(WhatsappConversation $conversation): void
+    {
+        $name = $conversation->contact?->displayName() ?? 'Cliente';
+
+        User::query()->get()
+            ->filter(fn (User $user): bool => $user->isAdministrator())
+            ->each(fn (User $user) => $this->send(
+                $user,
+                'WhatsApp: todos los analistas rechazaron a '.$name,
+                'Nadie quiso tomar el caso. Asígnelo desde la bandeja y revise los motivos en la bitácora.',
+                $conversation,
+                'danger',
+            ));
+    }
+
+    /**
      * Resumen al iniciar la jornada con lo que llegó fuera de horario.
      */
     public function shiftStartDigest(int $pendingCount): void

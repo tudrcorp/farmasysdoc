@@ -43,6 +43,8 @@ class FarmaadminMenuAccessCatalog
             'medication_quotes' => ['label' => 'Cotizador de medicamentos', 'route_name_fragment' => 'resources.medication-quotes.', 'group' => 'Aliados Comerciales'],
             'deliveries' => ['label' => 'Entregas', 'route_name_fragment' => 'resources.deliveries.', 'group' => 'Operaciones'],
             'whatsapp_inbox' => ['label' => 'Bandeja WhatsApp (pedidos)', 'route_name_fragment' => 'resources.whatsapp-conversations.', 'group' => 'Operaciones'],
+            'whatsapp_inbox_log' => ['label' => 'Bitácora de la bandeja WhatsApp', 'route_name_fragment' => 'resources.whatsapp-conversation-events.', 'group' => 'Operaciones'],
+            'whatsapp_customer_records' => ['label' => 'Expedientes de clientes (Sol2 / Sol3)', 'route_name_fragment' => 'resources.whatsapp-customer-records.', 'group' => 'Operaciones'],
             'clients' => ['label' => 'Clientes', 'route_name_fragment' => 'resources.clients.', 'group' => 'Ventas y Facturación'],
             'client_discounts' => ['label' => 'Descuentos de clientes', 'route_name_fragment' => 'descuentos-clientes', 'group' => 'Operaciones'],
             'partner_companies' => ['label' => 'Compañias aliadas', 'route_name_fragment' => 'resources.partner-companies.', 'group' => 'Aliados Comerciales'],

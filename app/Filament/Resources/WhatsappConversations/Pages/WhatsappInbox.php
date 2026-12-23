@@ -6,14 +6,18 @@ use App\Enums\WhatsappConversationHandler;
 use App\Enums\WhatsappConversationStatus;
 use App\Enums\WhatsappMessageAuthor;
 use App\Enums\WhatsappMessageType;
+use App\Enums\WhatsappRecordDocumentType;
 use App\Filament\Resources\WhatsappConversations\Actions\WhatsappConversationActions;
 use App\Filament\Resources\WhatsappConversations\WhatsappConversationResource;
+use App\Filament\Resources\WhatsappCustomerRecords\Schemas\WhatsappRecordForms;
 use App\Models\User;
 use App\Models\WhatsappAgentSetting;
 use App\Models\WhatsappConversation;
 use App\Models\WhatsappMessage;
+use App\Models\WhatsappRecordDocument;
 use App\Services\Audit\AuditLogger;
 use App\Services\WhatsappAgent\WhatsappConversationWorkflow;
+use App\Services\WhatsappAgent\WhatsappCustomerRecords;
 use App\Services\WhatsappAgent\WhatsappOutboundMessenger;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -357,6 +361,193 @@ class WhatsappInbox extends Page
     }
 
     /**
+     * Expediente del cliente (solo casos derivados desde Sol2 / Sol3): lo que ya entregó, para no pedirlo otra vez.
+     *
+     * @return array<string, mixed>|null
+     */
+    #[Computed]
+    public function customerRecordSummary(): ?array
+    {
+        $conversation = $this->selectedConversation;
+
+        if (! WhatsappCustomerRecords::appliesTo($conversation)) {
+            return null;
+        }
+
+        return app(WhatsappCustomerRecords::class)->summary(app(WhatsappCustomerRecords::class)->peek($conversation->contact));
+    }
+
+    /**
+     * Mensajes de la conversación que ya están en el expediente: id del mensaje => tipo de documento.
+     *
+     * @return array<int, string>
+     */
+    #[Computed]
+    public function filedMessages(): array
+    {
+        $conversation = $this->selectedConversation;
+
+        if (! WhatsappCustomerRecords::appliesTo($conversation)) {
+            return [];
+        }
+
+        return WhatsappRecordDocument::query()
+            ->where('whatsapp_conversation_id', $conversation->getKey())
+            ->whereNotNull('whatsapp_message_id')
+            ->get(['whatsapp_message_id', 'type'])
+            ->mapWithKeys(fn (WhatsappRecordDocument $document): array => [(int) $document->whatsapp_message_id => $document->type->shortLabel()])
+            ->all();
+    }
+
+    public function canUseCustomerRecord(): bool
+    {
+        $user = Auth::user();
+
+        return WhatsappCustomerRecords::appliesTo($this->selectedConversation)
+            && $user instanceof User
+            && $user->canAccessFarmaadminMenuKey(WhatsappCustomerRecords::MENU_KEY);
+    }
+
+    /**
+     * «Guardar en expediente» en una foto o PDF del cliente.
+     */
+    public function fileToRecordAction(): Action
+    {
+        return Action::make('fileToRecord')
+            ->label('Guardar en expediente')
+            ->icon('heroicon-m-folder-plus')
+            ->link()
+            ->size('xs')
+            ->color('gray')
+            ->visible(fn (): bool => $this->canUseCustomerRecord())
+            ->modalHeading('Guardar en el expediente del cliente')
+            ->modalDescription('Así no hay que volver a pedírselo en la próxima conversación.')
+            ->modalSubmitActionLabel('Guardar')
+            ->modalWidth(Width::Large)
+            ->schema(function (array $arguments): array {
+                $message = $this->messageForRecord((int) ($arguments['message'] ?? 0));
+                $suggested = $message?->prescriptionReading?->isRecipe() ? WhatsappRecordDocumentType::Recipe : WhatsappRecordDocumentType::Other;
+
+                return WhatsappRecordForms::documentFields(app(WhatsappCustomerRecords::class)->peek($this->selectedConversation?->contact), false, $suggested);
+            })
+            ->action(function (array $data, array $arguments, Action $action): void {
+                $user = Auth::user();
+                $message = $this->messageForRecord((int) ($arguments['message'] ?? 0));
+
+                if (! $user instanceof User || ! $message instanceof WhatsappMessage || ! $this->canUseCustomerRecord()) {
+                    $action->halt();
+                }
+
+                try {
+                    app(WhatsappCustomerRecords::class)->fileMessage(
+                        $message,
+                        WhatsappRecordDocumentType::from((string) $data['type']),
+                        filled($data['whatsapp_record_patient_id'] ?? null) ? (int) $data['whatsapp_record_patient_id'] : null,
+                        $user,
+                        'chat',
+                        collect($data)->only(['title', 'issued_at', 'valid_until', 'doctor_name', 'notes'])->all(),
+                    );
+                } catch (ValidationException $exception) {
+                    Notification::make()->title('No se pudo guardar')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+                    $action->halt();
+                }
+
+                Notification::make()->title('Guardado en el expediente')->success()->send();
+                unset($this->customerRecordSummary, $this->filedMessages);
+            });
+    }
+
+    /**
+     * Agrega un paciente al expediente (alguien para quien compra el cliente).
+     */
+    public function recordPatientAction(): Action
+    {
+        return Action::make('recordPatient')
+            ->label('Paciente')
+            ->icon('heroicon-m-user-plus')
+            ->size('sm')
+            ->color('gray')
+            ->visible(fn (): bool => $this->canUseCustomerRecord())
+            ->modalHeading('Agregar paciente al expediente')
+            ->modalDescription('Para quien compra el cliente: su mamá, un hijo… Sus alergias y tratamiento quedan a la vista del equipo.')
+            ->modalSubmitActionLabel('Guardar paciente')
+            ->modalWidth(Width::TwoExtraLarge)
+            ->schema(WhatsappRecordForms::patientFields())
+            ->action(function (array $data, Action $action): void {
+                $user = Auth::user();
+                $conversation = $this->selectedConversation;
+
+                if (! $user instanceof User || ! $this->canUseCustomerRecord()) {
+                    $action->halt();
+                }
+
+                $records = app(WhatsappCustomerRecords::class);
+                $records->savePatient($records->forContact($conversation->contact, $user), $data, $user);
+
+                Notification::make()->title('Paciente guardado en el expediente')->success()->send();
+                unset($this->customerRecordSummary);
+            });
+    }
+
+    /**
+     * Sube un documento al expediente (por ejemplo, uno que el cliente mandó por otro medio).
+     */
+    public function uploadRecordDocumentAction(): Action
+    {
+        return Action::make('uploadRecordDocument')
+            ->label('Documento')
+            ->icon('heroicon-m-arrow-up-tray')
+            ->size('sm')
+            ->color('gray')
+            ->visible(fn (): bool => $this->canUseCustomerRecord())
+            ->modalHeading('Subir documento al expediente')
+            ->modalSubmitActionLabel('Subir')
+            ->modalWidth(Width::Large)
+            ->schema(fn (): array => WhatsappRecordForms::documentFields(app(WhatsappCustomerRecords::class)->peek($this->selectedConversation?->contact), true))
+            ->action(function (array $data, Action $action): void {
+                $user = Auth::user();
+                $conversation = $this->selectedConversation;
+
+                if (! $user instanceof User || ! $this->canUseCustomerRecord()) {
+                    $action->halt();
+                }
+
+                $records = app(WhatsappCustomerRecords::class);
+
+                try {
+                    $records->attachStoredFile(
+                        $records->forContact($conversation->contact, $user),
+                        (string) $data['file'],
+                        $data['original_name'] ?? null,
+                        WhatsappRecordDocumentType::from((string) $data['type']),
+                        filled($data['whatsapp_record_patient_id'] ?? null) ? (int) $data['whatsapp_record_patient_id'] : null,
+                        $user,
+                        collect($data)->only(['title', 'issued_at', 'valid_until', 'doctor_name', 'notes'])->all(),
+                    );
+                } catch (ValidationException $exception) {
+                    Notification::make()->title('No se pudo subir')->body(collect($exception->errors())->flatten()->implode(' '))->danger()->send();
+                    $action->halt();
+                }
+
+                Notification::make()->title('Documento guardado en el expediente')->success()->send();
+                unset($this->customerRecordSummary);
+            });
+    }
+
+    private function messageForRecord(int $messageId): ?WhatsappMessage
+    {
+        $conversation = $this->selectedConversation;
+
+        if ($conversation === null || $messageId <= 0) {
+            return null;
+        }
+
+        return $conversation->messages->first(fn (WhatsappMessage $message): bool => (int) $message->getKey() === $messageId
+            && $message->author === WhatsappMessageAuthor::Customer
+            && $message->hasStoredMedia());
+    }
+
+    /**
      * @return Collection<int, WhatsappConversation>
      */
     #[Computed]
@@ -434,6 +625,29 @@ class WhatsappInbox extends Page
     public function closeAction(): Action
     {
         return $this->forSelected(WhatsappConversationActions::close()->label('Cerrar sin pedido'));
+    }
+
+    /**
+     * Historial del caso: quién lo vio, lo tomó, lo rechazó o lo derivó (bitácora de la bandeja).
+     */
+    public function historyAction(): Action
+    {
+        return $this->forSelected(
+            Action::make('history')
+                ->label('Historial')
+                ->icon('heroicon-o-clock')
+                ->color('gray')
+                ->modalHeading('Historial del caso')
+                ->modalDescription('Quién vio el aviso, quién tomó el caso, a quién se lo derivaron y quién lo rechazó.')
+                ->modalWidth(Width::TwoExtraLarge)
+                ->modalSubmitAction(false)
+                ->modalCancelActionLabel('Cerrar')
+                ->modalContent(fn (?WhatsappConversation $record) => view('filament.whatsapp-conversations.history', [
+                    'events' => $record instanceof WhatsappConversation
+                        ? $record->events()->with(['user:id,name', 'targetUser:id,name'])->latest('created_at')->latest('id')->limit(200)->get()
+                        : collect(),
+                ]))
+        );
     }
 
     public function convertToPickupAction(): Action

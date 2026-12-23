@@ -662,7 +662,7 @@
                                 </button>
                             </div>
 
-                            <div class="relative">
+                            <div class="relative" data-emoji-scope>
                                 <div x-show="slashMatches.length > 0" x-cloak x-transition.origin.bottom.left
                                     class="absolute bottom-full left-0 z-20 mb-2 w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-gray-950/10 dark:bg-gray-800 dark:ring-white/10">
                                     <div class="border-b border-gray-100 px-3 py-2 text-xs font-semibold text-gray-600 dark:border-white/10 dark:text-gray-300">Respuestas rápidas · Enter usa la primera</div>
@@ -679,6 +679,11 @@
                                         class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10">
                                         <x-filament::icon icon="heroicon-m-paper-clip" class="h-5 w-5" />
                                     </button>
+                                    @include('filament.whatsapp-conversations.partials.emoji-picker', [
+                                        'scope' => '[data-emoji-scope]',
+                                        'target' => 'textarea',
+                                        'triggerClass' => 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10',
+                                    ])
                                     <input type="file" x-ref="file" class="hidden"
                                         accept="image/jpeg,image/png,image/webp,.pdf,.doc,.docx,.xls,.xlsx"
                                         x-on:change="attach($event.target.files[0])">
@@ -704,7 +709,7 @@
                                     </button>
                                 </div>
                             </div>
-                            <div class="hidden text-[11px] text-gray-600 sm:block dark:text-gray-400">Enter envía · Shift + Enter salto de línea · arrastra o pega una foto para adjuntarla</div>
+                            <div class="hidden text-[11px] text-gray-600 sm:block dark:text-gray-400">Enter envía · Shift + Enter salto de línea · 😊 emojis · arrastra o pega una foto para adjuntarla</div>
                         </div>
                     </footer>
                 @else

@@ -54,7 +54,7 @@ final class ExternalWhatsappHandoffReceiver
     public function __construct(private readonly WhatsappAnalystNotifier $notifier) {}
 
     /**
-     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null, line?: string|null}  $data
+     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null, line?: string|null, origin?: string|null, referred_by?: string|null}  $data
      * @return array{conversation: WhatsappConversation, created: bool}
      */
     public function receive(array $data, ApiClient $client): array
@@ -86,11 +86,11 @@ final class ExternalWhatsappHandoffReceiver
 
         AuditLogger::record(
             'whatsapp_conversation_sol2_handoff',
-            'WhatsApp · Caso derivado desde Sol2 ('.$data['reference'].')',
+            'WhatsApp · Caso derivado desde '.(self::fromIntegracorp($data) ? 'IntegraCorp' : 'Sol2').' ('.$data['reference'].')',
             WhatsappConversation::class,
             $conversation->getKey(),
             $conversation->contact?->displayName(),
-            ['module' => 'whatsapp_agent', 'reference' => $data['reference'], 'api_client_id' => $client->getKey()],
+            ['module' => 'whatsapp_agent', 'reference' => $data['reference'], 'api_client_id' => $client->getKey(), 'origin' => self::fromIntegracorp($data) ? 'integracorp' : 'sol2', 'referred_by' => $data['referred_by'] ?? null],
         );
 
         WhatsappConversationEventLogger::record(
@@ -99,7 +99,7 @@ final class ExternalWhatsappHandoffReceiver
             null,
             self::SOURCE,
             reason: $conversation->escalation_reason,
-            meta: ['reference' => $data['reference'], 'off_hours' => (bool) $conversation->escalated_off_hours],
+            meta: ['reference' => $data['reference'], 'off_hours' => (bool) $conversation->escalated_off_hours, 'origin' => self::fromIntegracorp($data) ? 'integracorp' : 'sol2', 'referred_by' => $data['referred_by'] ?? null],
             dedupeKey: 'escalated:'.$conversation->getKey().':sol2:'.$data['reference'],
         );
 
@@ -182,7 +182,7 @@ final class ExternalWhatsappHandoffReceiver
     }
 
     /**
-     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null, line?: string|null}  $data
+     * @param  array{reference: string, phone: string, name?: string|null, document_number?: string|null, reason?: string|null, summary?: string|null, line?: string|null, origin?: string|null, referred_by?: string|null}  $data
      */
     private function createHandoff(array $data, string $phone, string $marker): WhatsappConversation
     {
@@ -238,6 +238,8 @@ final class ExternalWhatsappHandoffReceiver
                 WhatsappConversation::AGENT_LOCK_KEY => self::SOURCE,
                 'sol2_reference' => $data['reference'],
                 'sol_line' => filled($data['line'] ?? null) ? mb_strtolower((string) $data['line']) : (($conversation->state ?? [])['sol_line'] ?? null),
+                'derived_from' => self::fromIntegracorp($data) ? 'integracorp' : 'sol2',
+                'derived_by' => self::fromIntegracorp($data) && filled($data['referred_by'] ?? null) ? mb_substr(trim((string) $data['referred_by']), 0, 120) : null,
             ],
         ])->save();
 
@@ -256,10 +258,23 @@ final class ExternalWhatsappHandoffReceiver
     /**
      * @param  array{reference: string}  $data
      */
+    /**
+     * El caso lo derivó un analista de IntegraCorp (no el bot con la opción 2).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function fromIntegracorp(array $data): bool
+    {
+        return ($data['origin'] ?? null) === 'integracorp';
+    }
+
     private function note(array $data, ?string $name, ?string $document, ?string $summary): string
     {
+        $from = self::fromIntegracorp($data)
+            ? 'Caso derivado desde IntegraCorp'.(filled($data['referred_by'] ?? null) ? ' por '.mb_substr(trim((string) $data['referred_by']), 0, 120) : '').' · Tu Dr. En Casa. Ref. '.$data['reference'].'.'
+            : 'Caso derivado desde Sol2 · Tu Dr. En Casa (Gestión de medicamentos). Ref. '.$data['reference'].'.';
         $lines = [
-            'Caso derivado desde Sol2 · Tu Dr. En Casa (Gestión de medicamentos). Ref. '.$data['reference'].'.',
+            $from,
             'Lo atiende solo un analista: escríbale al cliente desde aquí; el asistente no responde en esta conversación.',
             'Nombre: '.($name ?? '—').' · Cédula: '.($document ?? '—'),
         ];

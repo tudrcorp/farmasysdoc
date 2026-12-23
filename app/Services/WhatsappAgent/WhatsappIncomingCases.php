@@ -445,7 +445,11 @@ final class WhatsappIncomingCases
             'document' => filled($contact?->document_number) ? ($contact->document_type ?? 'V').'-'.$contact->document_number : null,
             'reason' => $reason !== '' ? mb_strimwidth($reason, 0, 220, '…') : null,
             'summary' => $summary !== '' ? mb_strimwidth($summary, 0, 400, '…') : null,
-            'origin' => ($state[WhatsappConversation::AGENT_LOCK_KEY] ?? null) === ExternalWhatsappHandoffReceiver::SOURCE ? 'Sol2 · Tu Dr. En Casa' : 'Asistente de Farmadoc',
+            'origin' => match (true) {
+                ($state['derived_from'] ?? null) === 'integracorp' => 'IntegraCorp · Tu Dr. En Casa'.(filled($state['derived_by'] ?? null) ? ' (lo derivó '.mb_strimwidth((string) $state['derived_by'], 0, 60, '…').')' : ''),
+                ($state[WhatsappConversation::AGENT_LOCK_KEY] ?? null) === ExternalWhatsappHandoffReceiver::SOURCE => 'Sol2 · Tu Dr. En Casa',
+                default => 'Asistente de Farmadoc',
+            },
             'reference' => $state['sol2_reference'] ?? null,
             'off_hours' => (bool) $conversation->escalated_off_hours,
             'since' => $since->diffForHumans(['parts' => 1, 'short' => false, 'syntax' => Carbon::DIFF_RELATIVE_TO_NOW]),

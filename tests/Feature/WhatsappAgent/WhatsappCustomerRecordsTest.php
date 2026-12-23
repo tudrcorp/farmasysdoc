@@ -93,12 +93,35 @@ test('guardar dos veces el mismo mensaje no duplica el documento', function (): 
         ->and(WhatsappRecordDocument::query()->count())->toBe(1);
 });
 
-test('los números de la misma persona comparten el expediente por cédula', function (): void {
+test('otro número con la misma cédula no ve el expediente hasta que el analista confirma que es la misma persona', function (): void {
     $first = $this->records->forContact(solCase()->contact, $this->analyst);
-    $otherNumber = WhatsappContact::factory()->create(['full_name' => 'María Pérez', 'document_type' => 'V', 'document_number' => '12345678']);
+    $otherNumber = WhatsappContact::factory()->create(['full_name' => 'Otra persona', 'document_type' => 'V', 'document_number' => '12345678']);
 
-    expect($this->records->forContact($otherNumber, $this->analyst)->is($first))->toBeTrue()
-        ->and(WhatsappCustomerRecord::query()->count())->toBe(1);
+    expect($this->records->peek($otherNumber))->toBeNull()
+        ->and($this->records->possibleMatch($otherNumber)?->is($first))->toBeTrue();
+
+    $this->records->linkContact($otherNumber, $first, $this->analyst);
+
+    expect($this->records->peek($otherNumber->refresh())?->is($first))->toBeTrue()
+        ->and($this->records->possibleMatch($otherNumber))->toBeNull();
+});
+
+test('no se une a otro expediente un número que ya tiene documentos propios', function (): void {
+    $first = $this->records->forContact(solCase()->contact, $this->analyst);
+    $other = solCase(['full_name' => 'Pedro', 'document_number' => '12345678', 'phone' => '584241112233']);
+    $this->records->fileMessage(customerPhoto($other), WhatsappRecordDocumentType::Recipe, null, $this->analyst);
+
+    expect(fn () => $this->records->linkContact($other->contact->refresh(), $first, $this->analyst))->toThrow(ValidationException::class);
+});
+
+test('un archivo que ya pertenece a otro documento no se puede volver a usar ni se borra', function (): void {
+    $record = $this->records->forContact(solCase()->contact, $this->analyst);
+    $path = WhatsappCustomerRecords::DIRECTORY.'/2026/12/qa.pdf';
+    Storage::disk('local')->put($path, 'pdf');
+    $this->records->attachStoredFile($record, $path, 'qa.pdf', WhatsappRecordDocumentType::MedicalReport, null, $this->analyst);
+
+    expect(fn () => $this->records->attachStoredFile($record, $path, 'qa.pdf', WhatsappRecordDocumentType::Recipe, null, $this->analyst))->toThrow(ValidationException::class)
+        ->and(Storage::disk('local')->exists($path))->toBeTrue();
 });
 
 test('una cédula nueva deja la anterior como reemplazada y el récipe vencido se marca', function (): void {

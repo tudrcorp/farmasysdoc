@@ -180,6 +180,13 @@
 
             <p class="text-xs text-gray-600 dark:text-gray-400">Lo que ya entregó el cliente. Pida solo lo que falta o lo vencido.</p>
 
+            @if ($record['possible_match'] ?? null)
+                <div class="flex flex-col gap-1.5 rounded-xl bg-amber-50 px-2.5 py-2 text-xs text-amber-900 ring-1 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-amber-400/20">
+                    <span>Hay un expediente con la misma cédula ({{ $record['possible_match']['document'] }}) a nombre de <b>{{ $record['possible_match']['name'] }}</b>{{ $record['possible_match']['phones'] ? ', números terminados en '.$record['possible_match']['phones'] : '' }}. Confirme con el cliente antes de unirlos.</span>
+                    <div>{{ $this->linkRecordAction }}</div>
+                </div>
+            @endif
+
             <div class="flex flex-wrap gap-1.5">
                 <span class="{{ $chip }} {{ $record['has_id_card'] ? $ok : $missing }}">
                     <x-filament::icon :icon="$record['has_id_card'] ? 'heroicon-m-check' : 'heroicon-m-minus'" class="h-3 w-3" /> Cédula

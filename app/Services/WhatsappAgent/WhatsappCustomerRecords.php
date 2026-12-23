@@ -86,16 +86,50 @@ final class WhatsappCustomerRecords
             return null;
         }
 
-        if ($contact->whatsapp_customer_record_id !== null) {
-            return $contact->customerRecord;
-        }
-
-        return $this->findByDocument($contact->document_type, $contact->document_number);
+        return $contact->whatsapp_customer_record_id !== null ? $contact->customerRecord : null;
     }
 
     /**
-     * Expediente del contacto; lo crea o lo une con el de la misma cédula. Completa lo que falte con
-     * los datos del contacto (nombre, cédula, cliente de caja) y crea al paciente titular.
+     * Otro expediente con la misma cédula que este contacto todavía no tiene unido. La cédula la dice el
+     * propio cliente: nunca se une sola (sería mostrar datos médicos de otra persona); el analista confirma.
+     */
+    public function possibleMatch(?WhatsappContact $contact): ?WhatsappCustomerRecord
+    {
+        if (! $contact instanceof WhatsappContact) {
+            return null;
+        }
+
+        $match = $this->findByDocument($contact->document_type, $contact->document_number);
+
+        return $match instanceof WhatsappCustomerRecord && (int) $match->getKey() !== (int) $contact->whatsapp_customer_record_id ? $match : null;
+    }
+
+    /**
+     * El analista confirmó que este número es de la persona del otro expediente: lo une. Si el contacto ya tenía
+     * un expediente con documentos, no se mezclan (se rechaza para no perder ni cruzar información).
+     *
+     * @throws ValidationException
+     */
+    public function linkContact(WhatsappContact $contact, WhatsappCustomerRecord $record, User $actor): void
+    {
+        DB::transaction(function () use ($contact, $record, $actor): void {
+            $contact = WhatsappContact::query()->lockForUpdate()->findOrFail($contact->getKey());
+            $current = $contact->whatsapp_customer_record_id !== null ? WhatsappCustomerRecord::query()->find($contact->whatsapp_customer_record_id) : null;
+
+            if ($current instanceof WhatsappCustomerRecord && (int) $current->getKey() !== (int) $record->getKey()
+                && ($current->documents()->exists() || $current->addresses()->exists() || $current->patients()->where('relationship', '!=', WhatsappRecordPatientRelationship::Holder->value)->exists())) {
+                throw ValidationException::withMessages(['record' => 'Este número ya tiene su propio expediente con información. Para no mezclar datos de dos personas, pida a un administrador que los revise.']);
+            }
+
+            $contact->forceFill(['whatsapp_customer_record_id' => $record->getKey()])->save();
+
+            $this->audit('whatsapp_record_contact_linked', 'Expediente WhatsApp · Número '.$contact->localPhone().' unido por confirmación del analista', $record, $actor, ['contact_id' => $contact->getKey(), 'previous_record_id' => $current?->getKey()]);
+        });
+    }
+
+    /**
+     * Expediente del contacto; lo crea si no tiene. Completa lo que falte con los datos del contacto (nombre,
+     * cédula, cliente de caja) y crea al paciente titular. No se une a otro por cédula: eso lo confirma el analista.
      */
     public function forContact(WhatsappContact $contact, ?User $actor = null): WhatsappCustomerRecord
     {
@@ -105,8 +139,6 @@ final class WhatsappCustomerRecords
             $record = $contact->whatsapp_customer_record_id !== null
                 ? WhatsappCustomerRecord::query()->lockForUpdate()->find($contact->whatsapp_customer_record_id)
                 : null;
-
-            $record ??= $this->findByDocument($contact->document_type, $contact->document_number);
 
             if (! $record instanceof WhatsappCustomerRecord) {
                 $record = WhatsappCustomerRecord::query()->create([
@@ -281,6 +313,11 @@ final class WhatsappCustomerRecords
 
         if ($path === '' || str_contains($path, '..') || ! str_starts_with($path, self::DIRECTORY.'/') || ! $disk->exists($path)) {
             throw ValidationException::withMessages(['file' => 'No se recibió el archivo. Vuelva a subirlo.']);
+        }
+
+        // Solo un archivo recién subido y que no pertenezca ya a otro documento: nunca se reutiliza (ni se borra) uno ajeno.
+        if (WhatsappRecordDocument::query()->where('path', $path)->exists() || $disk->lastModified($path) < now()->subHours(6)->getTimestamp()) {
+            throw ValidationException::withMessages(['file' => 'Ese archivo no es una subida nueva. Vuelva a seleccionarlo.']);
         }
 
         try {

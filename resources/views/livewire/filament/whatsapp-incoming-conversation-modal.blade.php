@@ -160,7 +160,7 @@
                     <form class="wa-incoming-form" wire:submit="derive({{ $current['id'] }})">
                         <label class="wa-incoming-label" for="wa-incoming-derive">¿A qué compañero se lo pasa?</label>
                         @if ($colleagues === [])
-                            <p class="wa-incoming-sub">No hay otros analistas con la bandeja de WhatsApp en su rol.</p>
+                            <p class="wa-incoming-sub">No hay otros analistas de la bandeja conectados en este momento. Puede tomarlo usted o rechazarlo para que lo vea el resto cuando se conecte.</p>
                         @else
                             <select id="wa-incoming-derive" class="wa-incoming-input" wire:model="deriveTo" x-init="$nextTick(() => $el.focus())">
                                 <option value="">Elija un analista…</option>

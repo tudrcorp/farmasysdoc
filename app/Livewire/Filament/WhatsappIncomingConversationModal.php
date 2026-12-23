@@ -134,8 +134,16 @@ class WhatsappIncomingConversationModal extends Component
 
         if ($result['ok'] !== true) {
             Notification::make()
-                ->title(($result['reason'] ?? '') === 'taken' ? ($result['by'] ?? 'Un compañero').' ya tomó este caso' : 'Este caso ya no está disponible')
-                ->body(($result['reason'] ?? '') === 'taken' ? 'Ya lo está atendiendo otro analista.' : 'Se cerró o volvió al asistente.')
+                ->title(match ($result['reason'] ?? '') {
+                    'taken' => ($result['by'] ?? 'Un compañero').' ya tomó este caso',
+                    'derived' => 'Este caso está derivado a '.($result['by'] ?? 'otro analista'),
+                    default => 'Este caso ya no está disponible',
+                })
+                ->body(match ($result['reason'] ?? '') {
+                    'taken' => 'Ya lo está atendiendo otro analista.',
+                    'derived' => 'Si no lo toma en unos minutos, vuelve a aparecer para todos.',
+                    default => 'Se cerró o volvió al asistente.',
+                })
                 ->warning()
                 ->send();
             $this->load($user, announce: false);

@@ -18,6 +18,14 @@ use Throwable;
  */
 class WhatsappRecordDocumentController extends Controller
 {
+    /**
+     * Lo único que se abre dentro del navegador; cualquier otro tipo se descarga (nunca se interpreta HTML o SVG
+     * que haya mandado un cliente en el dominio del panel).
+     *
+     * @var list<string>
+     */
+    private const INLINE = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
     public function __invoke(Request $request, WhatsappRecordDocument $document, WhatsappCustomerRecords $records): StreamedResponse
     {
         $user = $request->user();
@@ -38,11 +46,13 @@ class WhatsappRecordDocumentController extends Controller
         }
 
         $name = $document->original_name ?: ($document->type->shortLabel().'-'.$document->getKey().'.'.pathinfo($path, PATHINFO_EXTENSION));
+        $mime = (string) ($document->mime ?: 'application/octet-stream');
+        $inline = in_array($mime, self::INLINE, true);
 
         return $disk->response($path, $name, [
-            'Content-Type' => $document->mime ?: 'application/octet-stream',
+            'Content-Type' => $inline ? $mime : 'application/octet-stream',
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
-        ], 'inline');
+        ], $inline ? 'inline' : 'attachment');
     }
 }

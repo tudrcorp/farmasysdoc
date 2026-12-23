@@ -13,6 +13,7 @@ use App\Filament\Resources\WhatsappCustomerRecords\Schemas\WhatsappRecordForms;
 use App\Models\User;
 use App\Models\WhatsappAgentSetting;
 use App\Models\WhatsappConversation;
+use App\Models\WhatsappCustomerRecord;
 use App\Models\WhatsappMessage;
 use App\Models\WhatsappRecordDocument;
 use App\Services\Audit\AuditLogger;
@@ -374,7 +375,54 @@ class WhatsappInbox extends Page
             return null;
         }
 
-        return app(WhatsappCustomerRecords::class)->summary(app(WhatsappCustomerRecords::class)->peek($conversation->contact));
+        $records = app(WhatsappCustomerRecords::class);
+        $summary = $records->summary($records->peek($conversation->contact));
+        $match = $records->possibleMatch($conversation->contact);
+
+        $summary['possible_match'] = $match !== null ? [
+            'id' => (int) $match->getKey(),
+            'name' => $match->displayName(),
+            'document' => $match->formattedDocument(),
+            'phones' => $match->contacts()->pluck('phone')->map(fn (mixed $phone): string => '…'.substr((string) preg_replace('/\D+/', '', (string) $phone), -4))->implode(', '),
+        ] : null;
+
+        return $summary;
+    }
+
+    /**
+     * «Unir»: el analista confirma que este número es de la persona del expediente con la misma cédula.
+     */
+    public function linkRecordAction(): Action
+    {
+        return Action::make('linkRecord')
+            ->label('Es la misma persona: unir')
+            ->icon('heroicon-m-link')
+            ->size('sm')
+            ->color('warning')
+            ->visible(fn (): bool => $this->canUseCustomerRecord() && ($this->customerRecordSummary['possible_match'] ?? null) !== null)
+            ->requiresConfirmation()
+            ->modalHeading('¿Unir este número al expediente existente?')
+            ->modalDescription(fn (): string => 'Confirme con el cliente que es '.($this->customerRecordSummary['possible_match']['name'] ?? 'la misma persona').' (cédula '.($this->customerRecordSummary['possible_match']['document'] ?? '—').'). Al unir, este chat verá sus documentos, alergias y tratamientos. Queda registrado quién lo confirmó.')
+            ->modalSubmitActionLabel('Sí, unir')
+            ->action(function (Action $action): void {
+                $user = Auth::user();
+                $match = $this->customerRecordSummary['possible_match'] ?? null;
+                $record = $match !== null ? WhatsappCustomerRecord::query()->find($match['id']) : null;
+
+                if (! $user instanceof User || ! $record instanceof WhatsappCustomerRecord || ! $this->canUseCustomerRecord()) {
+                    $action->halt();
+                }
+
+                try {
+                    app(WhatsappCustomerRecords::class)->linkContact($this->selectedConversation->contact, $record, $user);
+                } catch (ValidationException $exception) {
+                    Notification::make()->title('No se unió')->body(collect($exception->errors())->flatten()->implode(' '))->warning()->persistent()->send();
+                    $action->halt();
+                }
+
+                Notification::make()->title('Número unido al expediente')->success()->send();
+                unset($this->customerRecordSummary, $this->filedMessages);
+            });
     }
 
     /**
@@ -401,12 +449,22 @@ class WhatsappInbox extends Page
 
     public function canUseCustomerRecord(): bool
     {
-        $user = Auth::user();
+        if (! WhatsappCustomerRecords::appliesTo($this->selectedConversation)) {
+            return false;
+        }
 
-        return WhatsappCustomerRecords::appliesTo($this->selectedConversation)
-            && $user instanceof User
-            && $user->canAccessFarmaadminMenuKey(WhatsappCustomerRecords::MENU_KEY);
+        if ($this->recordAccessMemo === null) {
+            $user = Auth::user();
+            $this->recordAccessMemo = $user instanceof User && $user->canAccessFarmaadminMenuKey(WhatsappCustomerRecords::MENU_KEY);
+        }
+
+        return $this->recordAccessMemo;
     }
+
+    /**
+     * Permiso del expediente calculado una vez por petición (se consulta por cada foto del chat).
+     */
+    private ?bool $recordAccessMemo = null;
 
     /**
      * «Guardar en expediente» en una foto o PDF del cliente.

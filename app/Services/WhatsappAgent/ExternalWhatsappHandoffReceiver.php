@@ -224,6 +224,7 @@ final class ExternalWhatsappHandoffReceiver
 
         $conversation->forceFill([
             'handled_by' => WhatsappConversationHandler::Analyst,
+            'assigned_user_id' => $alreadyWithAnalyst ? $conversation->assigned_user_id : null,
             'status' => $alreadyWithAnalyst
                 ? WhatsappConversationStatus::InProgress
                 : ($withinHours ? WhatsappConversationStatus::NeedsAnalyst : WhatsappConversationStatus::PendingNextShift),

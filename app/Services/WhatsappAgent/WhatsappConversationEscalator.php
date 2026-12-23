@@ -38,6 +38,8 @@ final class WhatsappConversationEscalator
         if (! $alreadyWaiting) {
             $attributes['status'] = $withinHours ? WhatsappConversationStatus::NeedsAnalyst : WhatsappConversationStatus::PendingNextShift;
             $attributes['escalated_at'] = now();
+            // Llegada nueva: nadie la tiene todavía (el analista de una atención anterior ya no es su dueño).
+            $attributes['assigned_user_id'] = null;
             $attributes['escalated_off_hours'] = ! $withinHours;
         }
 

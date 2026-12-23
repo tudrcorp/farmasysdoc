@@ -13,6 +13,7 @@ use App\Models\WhatsappConversationEvent;
 use App\Models\WhatsappMessage;
 use App\Services\Audit\AuditLogger;
 use App\Support\WhatsappAgent\WhatsappAnalystSchedule;
+use App\Support\WhatsappAgent\WhatsappInboxAnalysts;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -35,6 +36,11 @@ final class WhatsappIncomingCases
 
     public const MAX_ITEMS = 5;
 
+    /**
+     * Minutos que un caso derivado espera solo al compañero; después vuelve a verse para todos.
+     */
+    public const DERIVE_TIMEOUT_MINUTES = 10;
+
     public function __construct(
         private readonly WhatsappConversationWorkflow $workflow,
         private readonly WhatsappAnalystNotifier $notifier,
@@ -42,23 +48,21 @@ final class WhatsappIncomingCases
 
     public static function receives(?User $user): bool
     {
-        return $user instanceof User
-            && ! $user->isDeliveryUser()
-            && ! $user->isAdministrator()
-            && $user->canAccessFarmaadminMenuKey(WhatsappAnalystNotifier::MENU_KEY);
+        return WhatsappInboxAnalysts::isAnalyst($user);
     }
 
     /**
-     * Compañeros a los que se puede derivar un caso (atienden la bandeja), sin el propio analista.
+     * Compañeros conectados (sesión activa en los últimos minutos) a los que se puede derivar, sin el propio analista.
      *
      * @return Collection<int, User>
      */
     public function colleagues(User $user): Collection
     {
-        return $this->notifier->inboxUsers()
-            ->reject(fn (User $colleague): bool => (int) $colleague->getKey() === (int) $user->getKey())
-            ->sortBy('name')
-            ->values();
+        $ids = array_values(array_diff(WhatsappInboxAnalysts::activeIds(), [(int) $user->getKey()]));
+
+        return $ids === []
+            ? new Collection
+            : User::query()->whereKey($ids)->orderBy('name')->get(['id', 'name']);
     }
 
     /**
@@ -78,32 +82,38 @@ final class WhatsappIncomingCases
         $conversations = WhatsappConversation::query()
             ->with('contact')
             ->whereIn('status', $this->awaitingStatuses($now))
-            ->where(fn ($query) => $query->whereNull('assigned_user_id')->orWhere('assigned_user_id', $userId))
             ->orderByRaw('CASE WHEN assigned_user_id = ? THEN 0 ELSE 1 END', [$userId])
             ->orderByRaw('COALESCE(escalated_at, updated_at)')
             ->orderBy('id')
-            ->limit(60)
+            ->limit(80)
             ->get();
 
         if ($conversations->isEmpty()) {
             return ['items' => [], 'total' => 0, 'wake_at' => null];
         }
 
+        $holders = $this->holders($conversations, $now);
+
         $events = WhatsappConversationEvent::query()
             ->where('user_id', $userId)
             ->whereIn('whatsapp_conversation_id', $conversations->modelKeys())
-            ->whereIn('event', [WhatsappConversationEventType::Declined->value, WhatsappConversationEventType::Dismissed->value, WhatsappConversationEventType::Derived->value])
+            ->whereIn('event', [WhatsappConversationEventType::Declined->value, WhatsappConversationEventType::Dismissed->value])
             ->where('created_at', '>=', $conversations->min(fn (WhatsappConversation $conversation): Carbon => $this->roundStart($conversation))->copy()->subSecond())
             ->get(['whatsapp_conversation_id', 'event', 'created_at'])
             ->groupBy('whatsapp_conversation_id');
 
-        $derivations = $this->derivations($conversations->filter(fn (WhatsappConversation $conversation): bool => (int) $conversation->assigned_user_id === $userId)->modelKeys(), $userId);
         $wakeAt = null;
-        $visible = $conversations->filter(function (WhatsappConversation $conversation) use ($events, $userId, $now, $derivations, &$wakeAt): bool {
-            $since = $this->noticeStart($conversation, $derivations);
+        $visible = $conversations->filter(function (WhatsappConversation $conversation) use ($events, $userId, $now, $holders, &$wakeAt): bool {
+            $holder = $holders[$conversation->getKey()] ?? null;
+            $derivedToMe = $holder !== null && $holder['to'] === $userId;
+
+            if ($holder !== null && ! $derivedToMe && ! $holder['expired']) {
+                return false;
+            }
+
+            $since = $derivedToMe ? $holder['at'] : $this->roundStart($conversation);
             $mine = collect($events->get($conversation->getKey(), []))
                 ->filter(fn (WhatsappConversationEvent $event): bool => $event->created_at->greaterThanOrEqualTo($since));
-            $derivedToMe = (int) $conversation->assigned_user_id === $userId;
 
             if (! $derivedToMe && $mine->contains(fn (WhatsappConversationEvent $event): bool => $event->event === WhatsappConversationEventType::Declined)) {
                 return false;
@@ -127,7 +137,7 @@ final class WhatsappIncomingCases
         $shown = $visible->take(self::MAX_ITEMS);
 
         return [
-            'items' => $shown->map(fn (WhatsappConversation $conversation): array => $this->item($conversation, $userId, $derivations, $now))->all(),
+            'items' => $shown->map(fn (WhatsappConversation $conversation): array => $this->item($conversation, $userId, $holders[$conversation->getKey()] ?? null))->all(),
             'total' => $visible->count(),
             'wake_at' => $wakeAt,
         ];
@@ -166,21 +176,28 @@ final class WhatsappIncomingCases
     public function claim(int $conversationId, User $user): array
     {
         return DB::transaction(function () use ($conversationId, $user): array {
-            $conversation = WhatsappConversation::query()->with('contact')->lockForUpdate()->find($conversationId);
+            $conversation = WhatsappConversation::query()->with(['contact', 'assignedUser:id,name'])->lockForUpdate()->find($conversationId);
 
             if (! $conversation instanceof WhatsappConversation || ! $conversation->isOpen()) {
                 return ['ok' => false, 'reason' => 'gone'];
             }
 
-            $assigned = $conversation->assigned_user_id !== null ? (int) $conversation->assigned_user_id : null;
             $userId = (int) $user->getKey();
 
-            if ($conversation->status === WhatsappConversationStatus::InProgress && $assigned === $userId) {
-                return ['ok' => true];
+            if ($conversation->status === WhatsappConversationStatus::InProgress) {
+                return (int) $conversation->assigned_user_id === $userId
+                    ? ['ok' => true]
+                    : ['ok' => false, 'reason' => 'taken', 'by' => (string) ($conversation->assignedUser?->name ?? 'Un compañero')];
             }
 
-            if (! $this->isAwaiting($conversation) || ($assigned !== null && $assigned !== $userId)) {
-                return ['ok' => false, 'reason' => 'taken', 'by' => (string) ($conversation->assignedUser?->name ?? 'Un compañero')];
+            if (! $this->isAwaiting($conversation)) {
+                return ['ok' => false, 'reason' => 'gone'];
+            }
+
+            $holder = $this->holders(new Collection([$conversation]), Carbon::now())[$conversation->getKey()] ?? null;
+
+            if ($holder !== null && $holder['to'] !== $userId && ! $holder['expired']) {
+                return ['ok' => false, 'reason' => 'derived', 'by' => (string) ($conversation->assignedUser?->name ?? 'otro analista')];
             }
 
             $this->workflow->take($conversation, $user, 'modal');
@@ -203,12 +220,13 @@ final class WhatsappIncomingCases
             throw ValidationException::withMessages(['declineReason' => 'Escriba por qué no puede atender el caso (mínimo 3 caracteres).']);
         }
 
-        DB::transaction(function () use ($conversationId, $user, $reason): void {
+        $conversation = DB::transaction(function () use ($conversationId, $user, $reason): WhatsappConversation {
             $conversation = $this->lockedAwaiting($conversationId, $user);
             $userId = (int) $user->getKey();
-            $wasDerivedToMe = (int) $conversation->assigned_user_id === $userId;
+            $holder = $this->holders(new Collection([$conversation]), Carbon::now())[$conversation->getKey()] ?? null;
+            $wasDerivedToMe = $holder !== null && $holder['to'] === $userId;
 
-            if ($wasDerivedToMe) {
+            if ($wasDerivedToMe || ($conversation->assigned_user_id !== null && $holder === null)) {
                 $conversation->forceFill(['assigned_user_id' => null])->save();
             }
 
@@ -216,8 +234,10 @@ final class WhatsappIncomingCases
             $this->systemNote($conversation, $user->name.' rechazó el caso'.($wasDerivedToMe ? ' que le derivaron' : '').': '.mb_substr($reason, 0, 300));
             $this->audit('whatsapp_conversation_declined', 'WhatsApp · Caso rechazado por '.$user->name, $conversation, $user, ['reason' => $reason]);
 
-            $this->flagIfEveryoneDeclined($conversation);
+            return $conversation;
         });
+
+        $this->flagIfEveryoneDeclined($conversation->refresh());
     }
 
     /**
@@ -230,7 +250,7 @@ final class WhatsappIncomingCases
         $target = $this->colleagues($user)->firstWhere('id', $targetUserId);
 
         if (! $target instanceof User) {
-            throw ValidationException::withMessages(['deriveTo' => 'Elija un compañero que atienda la bandeja de WhatsApp.']);
+            throw ValidationException::withMessages(['deriveTo' => 'Elija un compañero conectado que atienda la bandeja de WhatsApp.']);
         }
 
         DB::transaction(function () use ($conversationId, $user, $target, $note): void {
@@ -296,28 +316,32 @@ final class WhatsappIncomingCases
      */
     private function lockedAwaiting(int $conversationId, User $user): WhatsappConversation
     {
-        $conversation = WhatsappConversation::query()->with('contact')->lockForUpdate()->find($conversationId);
+        $conversation = WhatsappConversation::query()->with(['contact', 'assignedUser:id,name'])->lockForUpdate()->find($conversationId);
 
         if (! $conversation instanceof WhatsappConversation || ! $conversation->isOpen() || ! $this->isAwaiting($conversation)) {
             throw ValidationException::withMessages(['conversation' => 'Este caso ya lo tomó alguien, se cerró o volvió al asistente.']);
         }
 
-        $assigned = $conversation->assigned_user_id !== null ? (int) $conversation->assigned_user_id : null;
+        $holder = $this->holders(new Collection([$conversation]), Carbon::now())[$conversation->getKey()] ?? null;
 
-        if ($assigned !== null && $assigned !== (int) $user->getKey()) {
-            throw ValidationException::withMessages(['conversation' => 'Este caso ya está derivado a otro analista.']);
+        if ($holder !== null && $holder['to'] !== (int) $user->getKey() && ! $holder['expired']) {
+            throw ValidationException::withMessages(['conversation' => 'Este caso ya está derivado a '.($conversation->assignedUser?->name ?? 'otro analista').'.']);
         }
 
         return $conversation;
     }
 
+    /**
+     * Si todos los analistas conectados rechazaron el caso en esta llegada, lo marca y avisa a los administradores.
+     * Corre después de confirmar el rechazo, fuera del bloqueo del caso.
+     */
     private function flagIfEveryoneDeclined(WhatsappConversation $conversation): void
     {
-        if ($conversation->assigned_user_id !== null) {
+        if (! $this->isAwaiting($conversation)) {
             return;
         }
 
-        $analysts = $this->notifier->inboxUsers()->modelKeys();
+        $analysts = WhatsappInboxAnalysts::activeIds();
 
         if ($analysts === []) {
             return;
@@ -340,63 +364,70 @@ final class WhatsappIncomingCases
             WhatsappConversationEventType::AllDeclined,
             null,
             'sistema',
+            meta: ['analysts' => count($analysts)],
             dedupeKey: 'all-declined:'.$conversation->getKey().':'.$this->roundStart($conversation)->getTimestamp(),
         );
 
         if ($logged) {
-            $this->systemNote($conversation, 'Todos los analistas rechazaron este caso. Un supervisor debe asignarlo.');
+            $this->systemNote($conversation, 'Todos los analistas conectados rechazaron este caso. Un supervisor debe asignarlo.');
             $this->notifier->allAnalystsDeclined($conversation);
         }
     }
 
     /**
-     * Última derivación de cada caso a este analista: quién y cuándo. Desde ese momento cuenta su aviso
-     * (un «cerrar» o un rechazo anterior a la derivación no lo oculta).
+     * Derivación vigente de cada caso: la última de esta llegada cuyo destino sigue siendo el analista asignado.
+     * Un «asignado» que quedó de una llegada anterior (el caso volvió al asistente y se escaló otra vez) no cuenta.
+     * Pasados {@see DERIVE_TIMEOUT_MINUTES} sin que el compañero actúe, el caso vuelve a verse para todos.
      *
-     * @param  list<int>  $conversationIds
-     * @return array<int, array{by: string, at: CarbonInterface}>
+     * @param  Collection<int, WhatsappConversation>  $conversations
+     * @return array<int, array{to: int, by: string, at: CarbonInterface, expired: bool}>
      */
-    private function derivations(array $conversationIds, int $userId): array
+    private function holders(Collection $conversations, Carbon $now): array
     {
-        if ($conversationIds === []) {
+        $assigned = $conversations->filter(fn (WhatsappConversation $conversation): bool => $conversation->assigned_user_id !== null);
+
+        if ($assigned->isEmpty()) {
             return [];
         }
 
-        return WhatsappConversationEvent::query()
+        $latest = WhatsappConversationEvent::query()
             ->with('user:id,name')
-            ->whereIn('whatsapp_conversation_id', $conversationIds)
+            ->whereIn('whatsapp_conversation_id', $assigned->map(fn (WhatsappConversation $conversation): int => (int) $conversation->getKey())->values()->all())
             ->where('event', WhatsappConversationEventType::Derived->value)
-            ->where('target_user_id', $userId)
             ->orderBy('id')
-            ->get()
-            ->mapWithKeys(fn (WhatsappConversationEvent $event): array => [$event->whatsapp_conversation_id => [
+            ->get(['id', 'whatsapp_conversation_id', 'user_id', 'target_user_id', 'created_at'])
+            ->keyBy('whatsapp_conversation_id');
+
+        $holders = [];
+
+        foreach ($assigned as $conversation) {
+            $event = $latest->get($conversation->getKey());
+
+            if (! $event instanceof WhatsappConversationEvent
+                || (int) $event->target_user_id !== (int) $conversation->assigned_user_id
+                || $event->created_at->lessThan($this->roundStart($conversation)->copy()->subSecond())) {
+                continue;
+            }
+
+            $holders[(int) $conversation->getKey()] = [
+                'to' => (int) $event->target_user_id,
                 'by' => (string) ($event->user?->name ?? 'Un compañero'),
                 'at' => $event->created_at,
-            ]])
-            ->all();
+                'expired' => $event->created_at->copy()->addMinutes(self::DERIVE_TIMEOUT_MINUTES)->lessThanOrEqualTo($now),
+            ];
+        }
+
+        return $holders;
     }
 
     /**
-     * Desde cuándo cuenta el aviso de este analista: la llegada del caso o, si se lo derivaron, la derivación.
-     *
-     * @param  array<int, array{by: string, at: CarbonInterface}>  $derivations
-     */
-    private function noticeStart(WhatsappConversation $conversation, array $derivations): CarbonInterface
-    {
-        $start = $this->roundStart($conversation);
-        $derivedAt = $derivations[$conversation->getKey()]['at'] ?? null;
-
-        return $derivedAt instanceof CarbonInterface && $derivedAt->greaterThan($start) ? $derivedAt : $start;
-    }
-
-    /**
-     * @param  array<int, array{by: string, at: CarbonInterface}>  $derivations
+     * @param  array{to: int, by: string, at: CarbonInterface, expired: bool}|null  $holder
      * @return array<string, mixed>
      */
-    private function item(WhatsappConversation $conversation, int $userId, array $derivations, Carbon $now): array
+    private function item(WhatsappConversation $conversation, int $userId, ?array $holder): array
     {
         $contact = $conversation->contact;
-        $derived = (int) $conversation->assigned_user_id === $userId;
+        $derived = $holder !== null && $holder['to'] === $userId;
         $state = $conversation->state ?? [];
         $reason = trim((string) $conversation->escalation_reason);
         $summary = trim((string) $conversation->summary);
@@ -407,7 +438,7 @@ final class WhatsappIncomingCases
             'id' => (int) $conversation->getKey(),
             'kind' => $derived ? 'derived' : 'new',
             'title' => $derived ? 'Le derivaron una conversación' : 'Llegó una conversación',
-            'by' => $derived ? ($derivations[$conversation->getKey()]['by'] ?? null) : null,
+            'by' => $derived ? $holder['by'] : null,
             'name' => $name,
             'initials' => $this->initials($name),
             'phone' => $contact?->phone ? '+'.ltrim((string) preg_replace('/\D+/', '', (string) $contact->phone), '0') : null,
@@ -417,9 +448,9 @@ final class WhatsappIncomingCases
             'origin' => ($state[WhatsappConversation::AGENT_LOCK_KEY] ?? null) === ExternalWhatsappHandoffReceiver::SOURCE ? 'Sol2 · Tu Dr. En Casa' : 'Asistente de Farmadoc',
             'reference' => $state['sol2_reference'] ?? null,
             'off_hours' => (bool) $conversation->escalated_off_hours,
-            'since' => $since->diffForHumans($now, ['parts' => 1, 'short' => false, 'syntax' => Carbon::DIFF_RELATIVE_TO_NOW]),
+            'since' => $since->diffForHumans(['parts' => 1, 'short' => false, 'syntax' => Carbon::DIFF_RELATIVE_TO_NOW]),
             'since_ts' => $since->getTimestamp(),
-            'round' => $this->noticeStart($conversation, $derivations)->getTimestamp(),
+            'round' => ($derived ? $holder['at'] : $since)->getTimestamp(),
             'url' => WhatsappConversationResource::getUrl('index', ['conversacion' => $conversation->getKey()], panel: 'farmaadmin'),
         ];
     }

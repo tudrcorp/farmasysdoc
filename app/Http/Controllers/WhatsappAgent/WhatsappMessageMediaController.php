@@ -26,9 +26,16 @@ class WhatsappMessageMediaController extends Controller
 
         abort_if($path === '' || ! $disk->exists($path), 404);
 
+        $mime = (string) ($message->media_mime ?: 'application/octet-stream');
+        $inline = str_starts_with($mime, 'image/') && $mime !== 'image/svg+xml'
+            || str_starts_with($mime, 'audio/')
+            || $mime === 'application/pdf';
+
+        // Un archivo del cliente que no sea imagen, audio o PDF se descarga: nunca se interpreta (HTML, SVG) en el panel.
         return $disk->response($path, null, [
-            'Content-Type' => $message->media_mime ?: 'application/octet-stream',
+            'Content-Type' => $inline ? $mime : 'application/octet-stream',
             'Cache-Control' => 'private, max-age=3600',
-        ]);
+            'X-Content-Type-Options' => 'nosniff',
+        ], $inline ? 'inline' : 'attachment');
     }
 }

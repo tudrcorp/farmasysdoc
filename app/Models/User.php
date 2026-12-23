@@ -805,9 +805,25 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
     }
 
     /**
+     * Permisos de menú ya resueltos de esta instancia: se consultan muchas veces por petición (cada botón de
+     * la bandeja) y los roles no cambian dentro de una petición.
+     *
+     * @var list<string>|null
+     */
+    private ?array $resolvedMenuItemsMemo = null;
+
+    /**
      * @return list<string>
      */
     public function resolvedAllowedFarmaadminMenuItems(): array
+    {
+        return $this->resolvedMenuItemsMemo ??= $this->resolveAllowedFarmaadminMenuItems();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveAllowedFarmaadminMenuItems(): array
     {
         if ($this->isAdministrator()) {
             return FarmaadminMenuAccessCatalog::allKeys();

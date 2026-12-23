@@ -11,6 +11,9 @@ use App\Services\WhatsappAgent\WhatsappIncomingCases;
 use App\Support\Filament\FarmaadminMenuAccessCatalog;
 use Filament\Facades\Filament;
 use Illuminate\Validation\ValidationException;
+use App\Enums\WhatsappConversationHandler;
+use App\Support\WhatsappAgent\WhatsappInboxAnalysts;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 /*
@@ -26,6 +29,12 @@ beforeEach(function (): void {
     $this->beto = User::factory()->create(['name' => 'Beto Analista', 'roles' => ['ANALISTA WHATSAPP']]);
     $this->cajero = User::factory()->create(['name' => 'Carla Cajera', 'roles' => ['CAJERO']]);
     $this->service = app(WhatsappIncomingCases::class);
+    WhatsappInboxAnalysts::forget();
+
+    // Los dos analistas están conectados (sesión activa): pueden recibir derivaciones.
+    foreach ([$this->ana, $this->beto] as $analyst) {
+        DB::table('sessions')->insert(['id' => 'qa-'.$analyst->getKey(), 'user_id' => $analyst->getKey(), 'payload' => '', 'last_activity' => now()->getTimestamp()]);
+    }
 });
 
 function incomingIds(array $pending): array
@@ -175,3 +184,39 @@ test('la bitácora se puede asignar por rol desde el catálogo de menú', functi
     expect(FarmaadminMenuAccessCatalog::resolveMenuKeyByRouteName('filament.farmaadmin.resources.whatsapp-conversation-events.index'))->toBe('whatsapp_inbox_log')
         ->and(FarmaadminMenuAccessCatalog::resolveMenuKeyByRouteName('filament.farmaadmin.resources.whatsapp-conversations.index'))->toBe('whatsapp_inbox');
 });
+
+test('un cajero con un rol de permisos «todo» (VENTAS) no recibe la modal', function (): void {
+    Rol::query()->create(['name' => 'VENTAS', 'is_active' => true, 'allowed_menu_items' => null]);
+    $vendedor = User::factory()->create(['roles' => ['VENTAS']]);
+    WhatsappInboxAnalysts::forget();
+
+    expect($vendedor->canAccessFarmaadminMenuKey('whatsapp_inbox'))->toBeTrue()
+        ->and(WhatsappIncomingCases::receives($vendedor))->toBeFalse();
+});
+
+test('un asignado que quedó de una atención anterior no oculta el caso a los demás', function (): void {
+    $conversation = WhatsappConversation::factory()->needsAnalyst()->create(['assigned_user_id' => $this->ana->getKey()]);
+
+    expect(incomingIds($this->service->pendingFor($this->beto)))->toContain($conversation->getKey())
+        ->and($this->service->claim($conversation->getKey(), $this->beto)['ok'])->toBeTrue();
+});
+
+test('si el compañero no actúa en 10 minutos, el caso derivado vuelve a verse para todos', function (): void {
+    $conversation = WhatsappConversation::factory()->needsAnalyst()->create();
+    $this->service->derive($conversation->getKey(), $this->ana, $this->beto->getKey());
+
+    expect(incomingIds($this->service->pendingFor($this->ana)))->not->toContain($conversation->getKey())
+        ->and($this->service->claim($conversation->getKey(), $this->ana)['reason'] ?? null)->toBe('derived');
+
+    $this->travel(WhatsappIncomingCases::DERIVE_TIMEOUT_MINUTES + 1)->minutes();
+
+    expect(incomingIds($this->service->pendingFor($this->ana)))->toContain($conversation->getKey());
+});
+
+test('al escalar de nuevo, la conversación llega sin el analista de la atención anterior', function (): void {
+    $conversation = WhatsappConversation::factory()->create(['assigned_user_id' => $this->ana->getKey(), 'handled_by' => WhatsappConversationHandler::Agent]);
+
+    app(App\Services\WhatsappAgent\WhatsappConversationEscalator::class)->escalate($conversation, 'Pide hablar con una persona');
+
+    expect($conversation->refresh()->assigned_user_id)->toBeNull();
+})->skip(fn (): bool => ! App\Support\WhatsappAgent\WhatsappAnalystSchedule::current()->isWithinHours(), 'Fuera del horario de analistas el caso queda pendiente de jornada.');

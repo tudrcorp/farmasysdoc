@@ -15,16 +15,22 @@ final class WhatsappInboxPulse
 {
     private const KEY = 'whatsapp-inbox:pulse';
 
+    /**
+     * Dentro de una transacción solo sube al confirmarse: con la caché en la base, subirlo antes dejaría la fila
+     * del contador bloqueada hasta el final de la transacción y todas las tomas y derivaciones harían fila detrás.
+     */
     public static function bump(): void
     {
-        self::increment();
-
         try {
             if (DB::transactionLevel() > 0) {
                 DB::afterCommit(static fn () => self::increment());
+
+                return;
             }
         } catch (Throwable) {
         }
+
+        self::increment();
     }
 
     public static function current(): ?string

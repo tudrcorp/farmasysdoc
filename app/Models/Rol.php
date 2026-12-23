@@ -8,6 +8,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Rol extends Model
 {
+    protected static function booted(): void
+    {
+        static::saved(fn () => \App\Support\WhatsappAgent\WhatsappInboxAnalysts::forget());
+        static::deleted(fn () => \App\Support\WhatsappAgent\WhatsappInboxAnalysts::forget());
+    }
+
     protected $table = 'rols';
 
     protected $casts = [
